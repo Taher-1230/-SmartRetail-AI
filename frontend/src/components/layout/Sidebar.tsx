@@ -1,0 +1,142 @@
+import { NavLink } from 'react-router-dom'
+import {
+  BarChart3,
+  Boxes,
+  ChevronLeft,
+  ChevronRight,
+  LineChart,
+  Package,
+  Receipt,
+  Settings,
+  ShoppingBag,
+  Store,
+  X,
+} from 'lucide-react'
+import { cn } from '@/utils/cn'
+
+const NAV_ITEMS = [
+  { label: 'Overview', to: '/', icon: BarChart3 },
+  { label: 'Point of Sale', to: '/pos', icon: ShoppingBag },
+  { label: 'Products', to: '/products', icon: Package },
+  { label: 'Inventory', to: '/inventory', icon: Boxes },
+  { label: 'Transactions', to: '/transactions', icon: Receipt },
+  { label: 'AI Intelligence', to: '/ai-intelligence', icon: LineChart },
+  { label: 'Settings', to: '/settings', icon: Settings },
+] as const
+
+interface SidebarProps {
+  collapsed: boolean
+  onToggleCollapse: () => void
+  mobileOpen: boolean
+  onCloseMobile: () => void
+}
+
+export function Sidebar({
+  collapsed,
+  onToggleCollapse,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
+  return (
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/60 lg:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside
+        aria-label="Primary Navigation"
+        className={cn(
+          'no-print fixed inset-y-0 left-0 z-50 flex shrink-0 flex-col border-r border-slate-800 bg-[#0F172A] text-slate-200 transition-all duration-200 lg:static lg:translate-x-0',
+          collapsed ? 'lg:w-[72px]' : 'lg:w-60',
+          mobileOpen ? 'w-64 translate-x-0' : '-translate-x-full',
+        )}
+      >
+        {/* Brand Header */}
+        <div className="flex h-16 items-center justify-between border-b border-slate-800 px-4">
+          <div className="flex items-center gap-2.5 overflow-hidden">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#059669] text-white">
+              <Store className="h-4 w-4" aria-hidden="true" />
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold tracking-tight text-white">
+                  SmartRetail AI
+                </p>
+                <p className="truncate text-[11px] text-slate-400">Retail Operations</p>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:inline-flex"
+          >
+            {collapsed ? (
+              <ChevronRight className="h-4 w-4" />
+            ) : (
+              <ChevronLeft className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="flex-1 space-y-1 px-3 py-4">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                onClick={onCloseMobile}
+                title={collapsed ? item.label : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500',
+                    isActive
+                      ? 'bg-[#059669] text-white'
+                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-white',
+                    collapsed && 'lg:justify-center lg:px-2',
+                  )
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </NavLink>
+            )
+          })}
+        </nav>
+
+        {/* Quiet Environment Status */}
+        <div className="border-t border-slate-800 px-4 py-3">
+          <div
+            className={cn(
+              'flex items-center gap-2 text-[11px] text-slate-400',
+              collapsed && 'justify-center',
+            )}
+            title="Demo mode with browser LocalStorage persistence"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#059669]" aria-hidden="true" />
+            {!collapsed && <span className="truncate">Demo Mode · Local Storage</span>}
+          </div>
+        </div>
+      </aside>
+    </>
+  )
+}
