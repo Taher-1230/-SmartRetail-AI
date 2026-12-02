@@ -20,6 +20,7 @@ type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 interface RequestOptions {
   method?: HttpMethod
   body?: unknown
+  formData?: FormData
   headers?: Record<string, string>
   signal?: AbortSignal
 }
@@ -28,6 +29,19 @@ let unauthorizedHandler: (() => void) | null = null
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiErrorResponse> {
+  let errorPayload: ApiErrorResponse = {
+    detail: `Request failed with status ${response.status}`,
+    code: 'HTTP_ERROR',
+  }
+  try {
+    errorPayload = (await response.json()) as ApiErrorResponse
+  } catch {
+    // Non-JSON error body
+  }
+  return errorPayload
 }
 
 /**
@@ -41,6 +55,7 @@ export const apiClient = {
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      'X-Requested-With': 'SmartRetail-SPA',
       ...options.headers,
     }
     if (options.body !== undefined) {
@@ -53,7 +68,11 @@ export const apiClient = {
         method: options.method ?? 'GET',
         headers,
         credentials: 'include',
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        body: options.formData
+          ? options.formData
+          : options.body !== undefined
+            ? JSON.stringify(options.body)
+            : undefined,
         signal: options.signal,
       })
     } catch {
@@ -64,20 +83,10 @@ export const apiClient = {
     }
 
     if (!response.ok) {
-      let errorPayload: ApiErrorResponse = {
-        detail: `Request failed with status ${response.status}`,
-        code: 'HTTP_ERROR',
-      }
-      try {
-        errorPayload = (await response.json()) as ApiErrorResponse
-      } catch {
-        // Non-JSON error body
-      }
-
+      const errorPayload = await parseErrorResponse(response)
       if (response.status === 401 && normalizedPath !== '/api/auth/login') {
         unauthorizedHandler?.()
       }
-
       throw new ApiClientError(response.status, errorPayload)
     }
 
@@ -95,15 +104,46 @@ export const apiClient = {
     return this.request<T>(path, { method: 'POST', body, headers })
   },
 
-  patch<T>(path: string, body: unknown): Promise<T> {
+  postFormData<T>(path: string, formData: FormData): Promise<T> {
+    return this.request<T>(path, { method: 'POST', formData })
+  },
+
+  patch<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>(path, { method: 'PATCH', body })
   },
 
-  put<T>(path: string, body: unknown): Promise<T> {
+  put<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>(path, { method: 'PUT', body })
   },
 
   delete<T = void>(path: string): Promise<T> {
     return this.request<T>(path, { method: 'DELETE' })
+  },
+
+  async downloadFile(path: string, fallbackFilename: string): Promise<void> {
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`
+    const url = `${envConfig.apiBaseUrl}${normalizedPath}`
+    const response = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'SmartRetail-SPA' },
+    })
+    if (!response.ok) {
+      const errorPayload = await parseErrorResponse(response)
+      if (response.status === 401) unauthorizedHandler?.()
+      throw new ApiClientError(response.status, errorPayload)
+    }
+    const blob = await response.blob()
+    const disposition = response.headers.get('content-disposition') ?? ''
+    const match = disposition.match(/filename="?([^";]+)"?/i)
+    const filename = match?.[1] || fallbackFilename
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(objectUrl)
   },
 }

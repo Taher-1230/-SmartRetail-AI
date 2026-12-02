@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -15,11 +16,14 @@ class StockMovement(Base):
     __tablename__ = "stock_movements"
     __table_args__ = (
         CheckConstraint(
-            "movement_type IN ('RESTOCK', 'ADJUSTMENT', 'SALE', 'INITIAL_SEED')",
+            "movement_type IN ('RESTOCK', 'ADJUSTMENT', 'SALE', 'INITIAL_SEED', 'PURCHASE', 'RETURN_RESTOCK', 'RETURN_DAMAGED')",
             name="ck_stock_movements_type",
         ),
         CheckConstraint("previous_quantity >= 0", name="ck_stock_movements_prev_non_negative"),
-        CheckConstraint("quantity_change != 0", name="ck_stock_movements_change_non_zero"),
+        CheckConstraint(
+            "(quantity_change != 0 OR movement_type = 'RETURN_DAMAGED')",
+            name="ck_stock_movements_change_non_zero",
+        ),
         CheckConstraint("new_quantity >= 0", name="ck_stock_movements_new_non_negative"),
     )
 
@@ -41,10 +45,21 @@ class StockMovement(Base):
         ForeignKey("sales.id", ondelete="SET NULL"),
         nullable=True,
     )
+    purchase_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("purchases.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    return_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("sales_returns.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     movement_type: Mapped[str] = mapped_column(String(32), nullable=False)
     previous_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     quantity_change: Mapped[int] = mapped_column(Integer, nullable=False)
     new_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_cost_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     reason: Mapped[str] = mapped_column(String(255), nullable=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(

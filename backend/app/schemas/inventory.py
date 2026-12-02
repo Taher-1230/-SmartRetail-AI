@@ -10,7 +10,7 @@ from app.schemas.product import ProductRead
 
 class InventorySummaryRead(CamelModel):
     total_units: int
-    cost_value: Money
+    cost_value: Money | None = None
     retail_value: Money
     low_stock_count: int
     out_of_stock_count: int
@@ -52,10 +52,13 @@ class StockMovementRead(CamelModel):
     actor_id: uuid.UUID
     adjusted_by: str
     sale_id: uuid.UUID | None
+    purchase_id: uuid.UUID | None = None
+    return_id: uuid.UUID | None = None
     movement_type: str
     previous_quantity: int
     quantity_change: int
     new_quantity: int
+    unit_cost_snapshot: Money | None = None
     reason: str
     is_demo: bool
     created_at: datetime

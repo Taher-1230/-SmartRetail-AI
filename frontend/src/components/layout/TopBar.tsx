@@ -93,12 +93,24 @@ export function TopBar({ onOpenMobileMenu }: TopBarProps) {
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         {/* Store info badge */}
         <div className="hidden items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 md:flex">
-          <Store className="h-3.5 w-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
+          {settings.logoDataUrl ? (
+            <img
+              src={settings.logoDataUrl}
+              alt={settings.storeName}
+              className="h-5 w-5 shrink-0 rounded object-contain"
+            />
+          ) : (
+            <Store className="h-3.5 w-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
+          )}
           <div className="leading-tight">
             <p className="max-w-[180px] truncate text-xs font-semibold text-slate-800">
               {settings.storeName}
             </p>
-            <p className="max-w-[180px] truncate text-[10px] text-slate-500">{settings.city}</p>
+            {settings.cityStatePin && (
+              <p className="max-w-[180px] truncate text-[10px] text-slate-500">
+                {settings.cityStatePin}
+              </p>
+            )}
           </div>
         </div>
 

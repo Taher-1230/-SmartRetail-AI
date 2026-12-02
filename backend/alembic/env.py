@@ -1,11 +1,11 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
+import app.models  # noqa: F401
 from app.config import get_settings
 from app.database import Base, normalize_postgres_url
-from app.models import Category, Product, Sale, SaleItem, StockMovement, User  # noqa: F401
 
 config = context.config
 
@@ -41,6 +41,8 @@ def run_migrations_online() -> None:
     configuration = config.get_section(config.config_ini_section, {})
     url = get_database_url()
     configuration["sqlalchemy.url"] = url
+    x_args = context.get_x_argument(as_dictionary=True)
+    target_schema = x_args.get("schema")
 
     connect_args = {}
     if url.startswith("postgresql+psycopg"):
@@ -54,10 +56,15 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        if target_schema:
+            connection.execute(text(f'SET search_path TO "{target_schema}"'))
+            connection.commit()
+
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            version_table_schema=target_schema,
         )
 
         with context.begin_transaction():

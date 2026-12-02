@@ -7,6 +7,7 @@ from app.database import get_db
 from app.dependencies.auth import get_current_user, require_admin
 from app.models.user import User
 from app.schemas.product import (
+    BarcodeGenerateResponse,
     ProductCreateRequest,
     ProductListResponse,
     ProductRead,
@@ -24,7 +25,7 @@ def list_products(
     category: str | None = Query(default=None),
     stock_status: str | None = Query(default=None, alias="stockStatus"),
     include_inactive: bool = Query(default=False, alias="includeInactive"),
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ProductListResponse:
     items = product_service.list_products(
@@ -34,28 +35,38 @@ def list_products(
         category_name=category,
         stock_status=stock_status,
         include_inactive=include_inactive,
+        include_cost=current_user.role == "admin",
     )
     return ProductListResponse(items=items, total=len(items))
+
+
+@router.post("/generate-barcode", response_model=BarcodeGenerateResponse)
+def generate_barcode(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> BarcodeGenerateResponse:
+    code = product_service.generate_unique_internal_barcode(db)
+    return BarcodeGenerateResponse(barcode=code, barcode_source="INTERNAL")
 
 
 @router.get("/barcode/{barcode}", response_model=ProductRead)
 def get_by_barcode(
     barcode: str,
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ProductRead:
     product = product_service.get_product_by_barcode_or_404(db, barcode)
-    return product_service.to_product_read(product)
+    return product_service.to_product_read(product, include_cost=current_user.role == "admin")
 
 
 @router.get("/{product_id}", response_model=ProductRead)
 def get_product(
     product_id: uuid.UUID,
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ProductRead:
     product = product_service.get_product_or_404(db, product_id)
-    return product_service.to_product_read(product)
+    return product_service.to_product_read(product, include_cost=current_user.role == "admin")
 
 
 @router.post("", response_model=ProductRead, status_code=status.HTTP_201_CREATED)

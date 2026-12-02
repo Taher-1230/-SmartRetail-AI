@@ -18,18 +18,18 @@ router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
 @router.get("", response_model=InventoryOverviewResponse)
 def get_inventory(
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> InventoryOverviewResponse:
-    return inventory_service.get_inventory_overview(db)
+    return inventory_service.get_inventory_overview(db, include_cost=current_user.role == "admin")
 
 
 @router.get("/low-stock", response_model=list[ProductRead])
 def get_low_stock(
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ProductRead]:
-    return inventory_service.get_low_stock_products(db)
+    return inventory_service.get_low_stock_products(db, include_cost=current_user.role == "admin")
 
 
 @router.post("/adjust", response_model=InventoryAdjustResponse, status_code=status.HTTP_201_CREATED)
@@ -44,7 +44,13 @@ def adjust_inventory(
 @router.get("/movements", response_model=list[StockMovementRead])
 def get_movements(
     limit: int = Query(default=100, ge=1, le=500),
-    _current_user: User = Depends(get_current_user),
+    movement_type: str | None = Query(default=None, alias="movementType"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[StockMovementRead]:
-    return inventory_service.list_movements(db, limit=limit)
+    return inventory_service.list_movements(
+        db,
+        limit=limit,
+        include_cost=current_user.role == "admin",
+        movement_type=movement_type,
+    )

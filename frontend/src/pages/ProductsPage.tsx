@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react'
-import { Ban, Edit2, Loader2, Package, Plus, Search } from 'lucide-react'
+import { Ban, Barcode, Download, Edit2, Loader2, Package, Plus, Printer, Search, Upload } from 'lucide-react'
+import { BarcodePrintModal } from '@/components/products/BarcodePrintModal'
 import { ProductFormDialog } from '@/components/products/ProductFormDialog'
+import { ProductImportModal } from '@/components/products/ProductImportModal'
+import { importExportService } from '@/services/importExportService'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { StockStatusBadge } from '@/components/shared/StockStatusBadge'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -53,6 +57,10 @@ export function ProductsPage() {
   const [formError, setFormError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
+  const [printProducts, setPrintProducts] = useState<Product[]>([])
+  const [printModalOpen, setPrintModalOpen] = useState(false)
+  const [importModalOpen, setImportModalOpen] = useState(false)
 
   const filteredProducts = useMemo(() => {
     const q = globalSearch.trim().toLowerCase()
@@ -62,7 +70,8 @@ export function ProductsPage() {
         p.name.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q)
+        p.brand.toLowerCase().includes(q) ||
+        (p.hsnCode ?? '').toLowerCase().includes(q)
 
       const matchesCategory = categoryFilter === 'all' || p.category === categoryFilter
       const status = getStockStatus(p)
@@ -71,6 +80,11 @@ export function ProductsPage() {
       return matchesQuery && matchesCategory && matchesStock
     })
   }, [products, globalSearch, categoryFilter, stockFilter])
+
+  const selectedProducts = useMemo(
+    () => products.filter((p) => selectedIds[p.id]),
+    [products, selectedIds],
+  )
 
   const hasActiveFilters =
     Boolean(globalSearch.trim()) || categoryFilter !== 'all' || stockFilter !== 'all'
@@ -87,6 +101,30 @@ export function ProductsPage() {
     setFormOpen(true)
   }
 
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  const toggleSelectAllFiltered = () => {
+    const allSelected =
+      filteredProducts.length > 0 && filteredProducts.every((p) => selectedIds[p.id])
+    if (allSelected) {
+      const next = { ...selectedIds }
+      for (const p of filteredProducts) delete next[p.id]
+      setSelectedIds(next)
+    } else {
+      const next = { ...selectedIds }
+      for (const p of filteredProducts) next[p.id] = true
+      setSelectedIds(next)
+    }
+  }
+
+  const openPrintFor = (items: Product[]) => {
+    if (items.length === 0) return
+    setPrintProducts(items)
+    setPrintModalOpen(true)
+  }
+
   const handleSubmit = async (input: ProductInput) => {
     setIsSubmitting(true)
     setFormError('')
@@ -96,15 +134,20 @@ export function ProductsPage() {
           name: input.name,
           sku: input.sku,
           barcode: input.barcode,
+          barcodeSource: input.barcodeSource,
           categoryId: input.categoryId,
           brand: input.brand,
           colour: input.colour,
           size: input.size,
+          imageUrl: input.imageUrl ?? null,
           reorderThreshold: input.reorderThreshold,
         }
         if (isAdmin) {
           updatePayload.purchasePrice = input.purchasePrice
           updatePayload.sellingPrice = input.sellingPrice
+          updatePayload.hsnCode = input.hsnCode ?? null
+          updatePayload.taxRate = input.taxRate
+          updatePayload.taxModeOverride = input.taxModeOverride ?? null
         }
 
         const res = await editProduct(editingProduct.id, updatePayload)
@@ -157,15 +200,36 @@ export function ProductsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Product Catalog"
+        title="Product Catalog & Barcodes"
         description={`Manage ${products.length} active SKUs across ${categories.length} retail categories.`}
         actions={
-          isAdmin ? (
-            <Button onClick={openCreate} disabled={categories.length === 0}>
-              <Plus className="h-4 w-4" />
-              Add Product
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedProducts.length > 0 && (
+              <Button variant="outline" onClick={() => openPrintFor(selectedProducts)}>
+                <Printer className="h-4 w-4" />
+                Print Labels ({selectedProducts.length})
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => void importExportService.exportData('products', 'xlsx')}
+            >
+              <Download className="h-4 w-4" />
+              Export XLSX
             </Button>
-          ) : undefined
+            {isAdmin && (
+              <Button variant="outline" onClick={() => setImportModalOpen(true)}>
+                <Upload className="h-4 w-4" />
+                Import CSV/XLSX
+              </Button>
+            )}
+            {isAdmin && (
+              <Button onClick={openCreate} disabled={categories.length === 0}>
+                <Plus className="h-4 w-4" />
+                Add Product
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -178,7 +242,7 @@ export function ProductsPage() {
               <Input
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
-                placeholder="Filter by product name, brand, SKU, or barcode..."
+                placeholder="Filter by product name, brand, SKU, HSN, or barcode..."
                 aria-label="Filter products"
                 className="pl-9"
               />
@@ -266,11 +330,23 @@ export function ProductsPage() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all filtered products for barcode printing"
+                    checked={
+                      filteredProducts.length > 0 &&
+                      filteredProducts.every((p) => Boolean(selectedIds[p.id]))
+                    }
+                    onChange={toggleSelectAllFiltered}
+                    className="h-4 w-4 rounded border-slate-300 text-[#059669]"
+                  />
+                </TableHead>
                 <TableHead>Product & Brand</TableHead>
                 <TableHead>SKU / Barcode</TableHead>
-                <TableHead>Category</TableHead>
+                <TableHead>Category & Tax</TableHead>
                 <TableHead>Variant</TableHead>
-                <TableHead className="text-right">Cost</TableHead>
+                {isAdmin && <TableHead className="text-right">Cost</TableHead>}
                 <TableHead className="text-right">Price</TableHead>
                 <TableHead className="text-right">Stock</TableHead>
                 <TableHead>Status</TableHead>
@@ -279,35 +355,70 @@ export function ProductsPage() {
             </TableHeader>
             <TableBody>
               {filteredProducts.map((product) => {
-                const margin = getMarginPercent(product.purchasePrice, product.sellingPrice)
+                const margin =
+                  isAdmin && product.purchasePrice != null
+                    ? getMarginPercent(product.purchasePrice, product.sellingPrice)
+                    : null
                 const status = getStockStatus(product)
                 return (
                   <TableRow key={product.id}>
                     <TableCell>
-                      <div className="min-w-[190px]">
-                        <p className="font-medium text-slate-900">{product.name}</p>
-                        <p className="text-xs text-slate-500">{product.brand}</p>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${product.name} for barcode printing`}
+                        checked={Boolean(selectedIds[product.id])}
+                        onChange={() => toggleSelect(product.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-[#059669]"
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex min-w-[190px] items-center gap-2.5">
+                        {product.imageUrl && (
+                          <img
+                            src={product.imageUrl}
+                            alt={product.name}
+                            className="h-9 w-9 shrink-0 rounded border border-slate-200 object-cover"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-slate-900">{product.name}</p>
+                          <p className="text-xs text-slate-500">{product.brand}</p>
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       <p className="font-mono text-xs font-medium text-slate-800">{product.sku}</p>
-                      <p className="font-mono text-[11px] text-slate-500">{product.barcode}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-mono text-[11px] text-slate-500">{product.barcode}</p>
+                        {product.barcodeSource === 'INTERNAL' && (
+                          <Badge variant="outline" className="px-1 py-0 text-[9px]">
+                            Code128
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-slate-600">
-                      {product.category}
+                      <p>{product.category}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {product.taxRate ?? 0}% GST{product.hsnCode ? ` · HSN ${product.hsnCode}` : ''}
+                      </p>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-slate-600">
                       <p>{product.colour}</p>
                       <p className="text-[11px] text-slate-400">{product.size}</p>
                     </TableCell>
-                    <TableCell className="tabular-nums whitespace-nowrap text-right text-xs text-slate-500">
-                      {formatINR(product.purchasePrice)}
-                    </TableCell>
+                    {isAdmin && (
+                      <TableCell className="tabular-nums whitespace-nowrap text-right text-xs text-slate-500">
+                        {product.purchasePrice != null ? formatINR(product.purchasePrice) : '—'}
+                      </TableCell>
+                    )}
                     <TableCell className="tabular-nums whitespace-nowrap text-right">
                       <p className="font-semibold text-slate-900">
                         {formatINR(product.sellingPrice)}
                       </p>
-                      <p className="text-[11px] text-emerald-700">{margin}% margin</p>
+                      {margin != null && (
+                        <p className="text-[11px] text-emerald-700">{margin}% margin</p>
+                      )}
                     </TableCell>
                     <TableCell className="tabular-nums whitespace-nowrap text-right">
                       <p className="font-semibold text-slate-900">{product.stockQuantity}</p>
@@ -318,6 +429,15 @@ export function ProductsPage() {
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right">
                       <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Print barcode label for ${product.name}`}
+                          title="Print barcode label"
+                          onClick={() => openPrintFor([product])}
+                        >
+                          <Barcode className="h-4 w-4 text-slate-600" />
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -355,10 +475,20 @@ export function ProductsPage() {
         categories={categories}
         canEditPricing={isAdmin}
         defaultThreshold={settings.defaultReorderThreshold}
+        defaultTaxRate={settings.defaultTaxRate}
         serverError={formError}
         isSubmitting={isSubmitting}
         onSubmitProduct={handleSubmit}
       />
+
+      <BarcodePrintModal
+        open={printModalOpen}
+        onOpenChange={setPrintModalOpen}
+        products={printProducts}
+        settings={settings}
+      />
+
+      <ProductImportModal open={importModalOpen} onOpenChange={setImportModalOpen} />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

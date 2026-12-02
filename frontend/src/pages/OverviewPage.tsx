@@ -28,6 +28,8 @@ import { StockStatusBadge } from '@/components/shared/StockStatusBadge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Label } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useApp } from '@/hooks/useApp'
 import {
@@ -63,8 +65,10 @@ function truncateLabel(value: string, max = 18): string {
 }
 
 export function OverviewPage() {
-  const { products, transactions } = useApp()
+  const { user, settings, products, transactions } = useApp()
+  const isAdmin = user?.role === 'admin'
   const [range, setRange] = useState<DateRangePreset>('30d')
+  const [excludeDemo, setExcludeDemo] = useState(false)
   const [kpis, setKpis] = useState<DashboardMetrics>(EMPTY_METRICS)
   const [trendData, setTrendData] = useState<RevenueTrendPoint[]>([])
   const [categoryData, setCategoryData] = useState<CategorySalesPoint[]>([])
@@ -79,10 +83,10 @@ export function OverviewPage() {
       setError(null)
       try {
         const [summaryRes, trendRes, catRes, topRes] = await Promise.all([
-          analyticsService.getSummary(range),
-          analyticsService.getRevenueTrend(range),
-          analyticsService.getSalesByCategory(range),
-          analyticsService.getTopSellingProducts(range, 5),
+          analyticsService.getSummary(range, excludeDemo),
+          analyticsService.getRevenueTrend(range, excludeDemo),
+          analyticsService.getSalesByCategory(range, excludeDemo),
+          analyticsService.getTopSellingProducts(range, 5, excludeDemo),
         ])
         if (!active) return
         setKpis(summaryRes)
@@ -103,9 +107,16 @@ export function OverviewPage() {
     return () => {
       active = false
     }
-  }, [range, transactions.length])
+  }, [range, excludeDemo, transactions.length])
 
-  const recentTransactions = useMemo(() => transactions.slice(0, 6), [transactions])
+  const recentTransactions = useMemo(
+    () =>
+      (excludeDemo
+        ? transactions.filter((t) => !t.isDemo && t.billType !== 'LEGACY_DEMO')
+        : transactions
+      ).slice(0, 6),
+    [transactions, excludeDemo],
+  )
 
   const lowStockAlerts = useMemo(
     () =>
@@ -123,10 +134,20 @@ export function OverviewPage() {
     <div className="space-y-6">
       <PageHeader
         title="Business Overview"
-        description={`Live store analytics computed from PostgreSQL records (${RANGE_LABELS[range]}).`}
+        description={`${settings.storeName} · Live analytics computed from PostgreSQL (${RANGE_LABELS[range]}${excludeDemo ? ' · Actual Business Only' : ''}).`}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+            <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+              <Switch
+                id="overview-exclude-demo"
+                checked={excludeDemo}
+                onCheckedChange={setExcludeDemo}
+              />
+              <Label htmlFor="overview-exclude-demo" className="cursor-pointer text-xs text-slate-700">
+                Actual business only
+              </Label>
+            </div>
             <Tabs value={range} onValueChange={(v) => setRange(v as DateRangePreset)}>
               <TabsList aria-label="Date range filter">
                 <TabsTrigger value="7d">7D</TabsTrigger>
@@ -152,19 +173,29 @@ export function OverviewPage() {
       {/* KPI Row */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
-          title="Total Revenue"
+          title="Net Revenue (Excl. Tax)"
           value={formatINR(kpis.totalRevenue)}
-          subtitle={`Avg order value ${formatINR(kpis.averageOrderValue)}`}
+          subtitle={`Tax collected ${formatINR(kpis.taxCollected ?? 0)} · Avg ${formatINR(kpis.averageOrderValue)}`}
           icon={IndianRupee}
           tone="emerald"
         />
-        <KpiCard
-          title="Gross Profit"
-          value={formatINR(kpis.grossProfit)}
-          subtitle={`${kpis.profitMarginPercent}% gross margin (excl. OpEx)`}
-          icon={TrendingUp}
-          tone="navy"
-        />
+        {isAdmin ? (
+          <KpiCard
+            title="Gross Profit"
+            value={formatINR(kpis.grossProfit ?? 0)}
+            subtitle={`${kpis.profitMarginPercent ?? 0}% gross margin (excl. tax & OpEx)`}
+            icon={TrendingUp}
+            tone="navy"
+          />
+        ) : (
+          <KpiCard
+            title="Tax Collected"
+            value={formatINR(kpis.taxCollected ?? 0)}
+            subtitle={settings.isGstRegistered ? 'GST Invoice Mode' : 'Unregistered Retail Mode'}
+            icon={TrendingUp}
+            tone="navy"
+          />
+        )}
         <KpiCard
           title="Total Transactions"
           value={String(kpis.totalTransactions)}
@@ -237,15 +268,17 @@ export function OverviewPage() {
                     dot={false}
                     activeDot={{ r: 4, fill: '#059669' }}
                   />
-                  <Line
-                    type="monotone"
-                    dataKey="profit"
-                    name="Gross Profit"
-                    stroke="#0F172A"
-                    strokeWidth={1.75}
-                    dot={false}
-                    activeDot={{ r: 4, fill: '#0F172A' }}
-                  />
+                  {isAdmin && (
+                    <Line
+                      type="monotone"
+                      dataKey="profit"
+                      name="Gross Profit"
+                      stroke="#0F172A"
+                      strokeWidth={1.75}
+                      dot={false}
+                      activeDot={{ r: 4, fill: '#0F172A' }}
+                    />
+                  )}
                 </LineChart>
               </ResponsiveContainer>
             </div>

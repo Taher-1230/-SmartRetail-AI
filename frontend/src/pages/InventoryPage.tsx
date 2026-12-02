@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Boxes,
+  Download,
   History,
   IndianRupee,
   PackageX,
@@ -18,6 +19,13 @@ import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Table,
   TableBody,
   TableCell,
@@ -28,17 +36,28 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useApp } from '@/hooks/useApp'
 import { useToast } from '@/hooks/useToast'
+import { importExportService } from '@/services/importExportService'
 import type { Product } from '@/types'
 import { getStockStatus } from '@/utils/calculations'
 import { formatIndianDateTime, formatIndianNumber, formatINR } from '@/utils/formatters'
 
 export function InventoryPage() {
-  const { products, stockAdjustments, inventorySummary, adjustProductStock } = useApp()
+  const { user, products, stockAdjustments, inventorySummary, adjustProductStock } = useApp()
+  const isAdmin = user?.role === 'admin'
   const { showToast } = useToast()
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'low_stock' | 'out_of_stock'>('all')
+  const [movementTypeFilter, setMovementTypeFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [adjustTarget, setAdjustTarget] = useState<Product | null>(null)
+
+  const filteredMovements = useMemo(
+    () =>
+      movementTypeFilter === 'all'
+        ? stockAdjustments
+        : stockAdjustments.filter((m) => m.movementType === movementTypeFilter),
+    [stockAdjustments, movementTypeFilter],
+  )
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -76,7 +95,16 @@ export function InventoryPage() {
     <div className="space-y-6">
       <PageHeader
         title="Inventory Management"
-        description="Monitor stock valuation, resolve low-stock bottlenecks, and maintain database-tracked stock movements."
+        description="Monitor WAC stock valuation, low-stock alerts, purchase receipts, returns, and audit movements."
+        actions={
+          <Button
+            variant="outline"
+            onClick={() => void importExportService.exportData('inventory', 'xlsx')}
+          >
+            <Download className="h-4 w-4" />
+            Export Inventory XLSX
+          </Button>
+        }
       />
 
       {/* Valuation & Health KPIs */}
@@ -88,13 +116,23 @@ export function InventoryPage() {
           icon={Boxes}
           tone="navy"
         />
-        <KpiCard
-          title="Inventory Value (Cost)"
-          value={formatINR(inventorySummary.costValue)}
-          subtitle={`Retail value ${formatINR(inventorySummary.retailValue)}`}
-          icon={IndianRupee}
-          tone="emerald"
-        />
+        {isAdmin ? (
+          <KpiCard
+            title="Inventory Value (WAC Cost)"
+            value={formatINR(inventorySummary.costValue ?? 0)}
+            subtitle={`Retail value ${formatINR(inventorySummary.retailValue)}`}
+            icon={IndianRupee}
+            tone="emerald"
+          />
+        ) : (
+          <KpiCard
+            title="Retail Stock Value"
+            value={formatINR(inventorySummary.retailValue)}
+            subtitle="Active catalog selling valuation"
+            icon={IndianRupee}
+            tone="emerald"
+          />
+        )}
         <KpiCard
           title="Low-Stock Items"
           value={String(inventorySummary.lowStockCount)}
@@ -193,7 +231,9 @@ export function InventoryPage() {
                     <TableHead>Category</TableHead>
                     <TableHead className="text-right">Available</TableHead>
                     <TableHead className="text-right">Threshold</TableHead>
-                    <TableHead className="text-right">Stock Value (Cost)</TableHead>
+                    <TableHead className="text-right">
+                      {isAdmin ? 'Stock Value (WAC Cost)' : 'Retail Value'}
+                    </TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Action</TableHead>
                   </TableRow>
@@ -217,7 +257,11 @@ export function InventoryPage() {
                         {product.reorderThreshold}
                       </TableCell>
                       <TableCell className="tabular-nums whitespace-nowrap text-right text-sm text-slate-800">
-                        {formatINR(product.stockQuantity * product.purchasePrice)}
+                        {formatINR(
+                          isAdmin && product.purchasePrice != null
+                            ? product.stockQuantity * product.purchasePrice
+                            : product.stockQuantity * product.sellingPrice,
+                        )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <StockStatusBadge status={getStockStatus(product)} />
@@ -242,14 +286,32 @@ export function InventoryPage() {
 
         <TabsContent value="history">
           <Card className="min-w-0 overflow-hidden">
-            <CardHeader className="border-b border-slate-100 pb-4">
-              <CardTitle>Stock Movement Audit Log</CardTitle>
-              <CardDescription>
-                Every sale deduction, manual addition, and write-off recorded with timestamp and actor.
-              </CardDescription>
+            <CardHeader className="border-b border-slate-100 pb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle>Stock Movement Audit Log</CardTitle>
+                <CardDescription>
+                  Sale deductions, purchase receipts, resellable restocks, damaged write-offs, and adjustments.
+                </CardDescription>
+              </div>
+              <div className="w-52">
+                <Select value={movementTypeFilter} onValueChange={setMovementTypeFilter}>
+                  <SelectTrigger aria-label="Filter movement type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Movement Types</SelectItem>
+                    <SelectItem value="SALE">POS Sale</SelectItem>
+                    <SelectItem value="PURCHASE">Purchase Receipt</SelectItem>
+                    <SelectItem value="RETURN_RESTOCK">Return (Resellable)</SelectItem>
+                    <SelectItem value="RETURN_DAMAGED">Return (Damaged)</SelectItem>
+                    <SelectItem value="RESTOCK">Manual Restock</SelectItem>
+                    <SelectItem value="ADJUSTMENT">Manual Adjustment</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </CardHeader>
 
-            {stockAdjustments.length === 0 ? (
+            {filteredMovements.length === 0 ? (
               <div className="p-6">
                 <EmptyState
                   icon={History}
@@ -271,7 +333,7 @@ export function InventoryPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {stockAdjustments.map((adj) => (
+                  {filteredMovements.map((adj) => (
                     <TableRow key={adj.id}>
                       <TableCell className="whitespace-nowrap text-xs text-slate-500">
                         {formatIndianDateTime(adj.createdAt)}

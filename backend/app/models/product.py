@@ -28,12 +28,22 @@ class Product(Base):
         CheckConstraint("selling_price >= purchase_price", name="ck_products_selling_gte_purchase"),
         CheckConstraint("stock_quantity >= 0", name="ck_products_stock_non_negative"),
         CheckConstraint("reorder_threshold >= 0", name="ck_products_threshold_non_negative"),
+        CheckConstraint(
+            "barcode_source IN ('INTERNAL', 'MANUFACTURER')",
+            name="ck_products_barcode_source",
+        ),
+        CheckConstraint("tax_rate >= 0 AND tax_rate <= 28", name="ck_products_tax_rate_range"),
+        CheckConstraint(
+            "tax_mode_override IS NULL OR tax_mode_override IN ('EXCLUSIVE', 'INCLUSIVE')",
+            name="ck_products_tax_mode_override",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
     sku: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     barcode: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    barcode_source: Mapped[str] = mapped_column(String(16), nullable=False, default="INTERNAL")
     category_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("categories.id", ondelete="RESTRICT"),
@@ -43,6 +53,10 @@ class Product(Base):
     brand: Mapped[str] = mapped_column(String(120), nullable=False)
     colour: Mapped[str] = mapped_column(String(80), nullable=False)
     size: Mapped[str] = mapped_column(String(80), nullable=False)
+    hsn_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    tax_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("0.00"))
+    tax_mode_override: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     purchase_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     selling_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     stock_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

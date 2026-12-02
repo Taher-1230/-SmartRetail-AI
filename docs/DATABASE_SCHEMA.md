@@ -1,8 +1,9 @@
-# SmartRetail AI — Relational Database Schema (Day 2)
+# SmartRetail AI — Relational Database Schema (Through Day 3)
 
-**Database Engine:** PostgreSQL (Supabase Session Pooler, SSL required)  
-**ORM & Migrations:** SQLAlchemy 2.x + Alembic (`backend/alembic/versions/0001_initial_schema.py`)  
-**Monetary Precision:** Fixed-precision `NUMERIC(12, 2)` (`Decimal`) on every monetary column — no floating-point columns are used for prices, discounts, taxes, costs, or profits.
+**Database Engine:** PostgreSQL (Supabase Session Pooler, TLS/SSL `sslmode=require`)  
+**ORM & Migrations:** SQLAlchemy 2.x + Alembic (`0001_initial_schema` → `0002_enable_rls_lockdown` → `0003_day3_p0_core_billing` → `0004_day3_p1_operations`)  
+**Monetary Precision:** Fixed-precision `NUMERIC(12, 2)` (`Decimal`) on every monetary column; tax rates use `NUMERIC(5, 2)`.  
+**Security:** PostgreSQL Row Level Security (RLS) is enabled across all 14 `public` tables, and `anon`/`authenticated` Supabase Data API table privileges are revoked.
 
 ---
 
@@ -12,176 +13,142 @@
 erDiagram
     USERS ||--o{ SALES : "processes (cashier_id)"
     USERS ||--o{ STOCK_MOVEMENTS : "records (actor_id)"
+    USERS ||--o{ STORE_SETTINGS : "updates (updated_by_id)"
+    USERS ||--o{ PURCHASES : "creates/confirms"
+    USERS ||--o{ SALES_RETURNS : "processes (processed_by_id)"
     CATEGORIES ||--o{ PRODUCTS : "classifies (category_id)"
+    SUPPLIERS ||--o{ PURCHASES : "supplies (supplier_id)"
+    PURCHASES ||--|{ PURCHASE_ITEMS : "contains (purchase_id)"
+    PURCHASES ||--o{ STOCK_MOVEMENTS : "credits (purchase_id)"
     PRODUCTS ||--o{ SALE_ITEMS : "referenced_in (product_id)"
+    PRODUCTS ||--o{ PURCHASE_ITEMS : "received_as (product_id)"
+    PRODUCTS ||--o{ RETURN_ITEMS : "returned_as (product_id)"
     PRODUCTS ||--o{ STOCK_MOVEMENTS : "tracked_in (product_id)"
     SALES ||--|{ SALE_ITEMS : "contains (sale_id)"
+    SALES ||--o{ SALES_RETURNS : "reverses (sale_id)"
     SALES ||--o{ STOCK_MOVEMENTS : "triggers (sale_id)"
+    SALES_RETURNS ||--|{ RETURN_ITEMS : "contains (return_id)"
+    SALES_RETURNS ||--o{ STOCK_MOVEMENTS : "logs (return_id)"
+    SALE_ITEMS ||--o{ RETURN_ITEMS : "links (sale_item_id)"
 
-    USERS {
+    STORE_SETTINGS {
         uuid id PK
-        string name
-        string email UK
-        string password_hash
-        string role "admin | employee"
-        boolean is_active
-        boolean is_demo
-        timestamptz created_at
+        int singleton_key UK "CHECK = 1"
+        string store_name "Janta Creation"
+        boolean is_gst_registered "DEFAULT FALSE"
+        string gstin
+        string invoice_prefix "JC"
+        string tax_pricing_mode "EXCLUSIVE | INCLUSIVE"
+        numeric default_tax_rate
+        string default_printer_format "A4 | 80MM | 58MM"
         timestamptz updated_at
     }
 
-    CATEGORIES {
+    DOCUMENT_COUNTERS {
+        string counter_key PK "JC_BARCODE, INVOICE_*, PURCHASE_*, RETURN_*"
+        int last_value
+        timestamptz updated_at
+    }
+
+    SUPPLIERS {
         uuid id PK
         string name UK
-        string description
-        timestamptz created_at
-    }
-
-    PRODUCTS {
-        uuid id PK
-        string name
-        string sku UK
-        string barcode UK
-        uuid category_id FK
-        string brand
-        string colour
-        string size
-        numeric purchase_price
-        numeric selling_price
-        int stock_quantity
-        int reorder_threshold
+        string contact_person
+        string phone
+        string email
+        string address
+        string gstin
         boolean is_active
-        boolean is_demo
         timestamptz created_at
-        timestamptz updated_at
     }
 
-    SALES {
+    PURCHASES {
         uuid id PK
-        string invoice_number UK
-        string idempotency_key UK
-        uuid cashier_id FK
-        string customer_name
-        string customer_phone
-        string payment_method "Cash | UPI | Card"
+        string purchase_ref UK
+        uuid supplier_id FK
+        string supplier_invoice_number
+        date purchase_date
+        string status "DRAFT | CONFIRMED"
         numeric subtotal
-        numeric discount_total
         numeric tax_amount
         numeric total_amount
-        numeric gross_profit
-        boolean is_demo
-        timestamptz created_at
+        timestamptz confirmed_at
     }
 
-    SALE_ITEMS {
+    PURCHASE_ITEMS {
         uuid id PK
-        uuid sale_id FK
+        uuid purchase_id FK
         uuid product_id FK
-        string product_name_snapshot
-        string sku_snapshot
-        string category_name_snapshot
-        int quantity
+        int quantity_received
         numeric unit_purchase_cost
-        numeric unit_selling_price
-        numeric discount_amount
+        numeric tax_rate
+        numeric tax_amount
         numeric line_total
     }
 
-    STOCK_MOVEMENTS {
+    SALES_RETURNS {
         uuid id PK
-        uuid product_id FK
-        uuid actor_id FK
+        string return_number UK
         uuid sale_id FK
-        string movement_type "RESTOCK | ADJUSTMENT | SALE | INITIAL_SEED"
-        int previous_quantity
-        int quantity_change
-        int new_quantity
-        string reason
-        boolean is_demo
+        uuid processed_by_id FK
+        string idempotency_key UK
+        string refund_method "Cash | UPI | Card"
+        numeric subtotal_refund
+        numeric tax_refund
+        numeric total_refund
+        numeric profit_reversal
         timestamptz created_at
+    }
+
+    RETURN_ITEMS {
+        uuid id PK
+        uuid return_id FK
+        uuid sale_item_id FK
+        uuid product_id FK
+        int quantity
+        string condition "RESELLABLE | DAMAGED"
+        numeric net_refund_amount
+        numeric tax_refund_amount
+        numeric line_refund_total
     }
 ```
 
 ---
 
-## 2. Table Specifications & Constraints
+## 2. Core & Day 3 Table Specifications
 
-### `users`
-| Column | Type | Constraints | Notes |
-| --- | --- | --- | --- |
-| `id` | `UUID` | `PRIMARY KEY` | Generated via `uuid4` |
-| `name` | `VARCHAR(120)` | `NOT NULL` | Display name |
-| `email` | `VARCHAR(255)` | `UNIQUE, NOT NULL, INDEX` | Normalized lowercase |
-| `password_hash` | `VARCHAR(255)` | `NOT NULL` | Argon2 hash (`argon2-cffi`) |
-| `role` | `VARCHAR(32)` | `NOT NULL, CHECK (role IN ('admin', 'employee'))` | RBAC role |
-| `is_active` | `BOOLEAN` | `NOT NULL, DEFAULT TRUE` | Account status |
-| `is_demo` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | Demo flag |
-| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | UTC timestamps |
+### `store_settings` *(Day 3 — Migration `0003`)*
+- Enforces single-row store configuration at the PostgreSQL level via `singleton_key = 1` (`UNIQUE` + `CHECK`).
+- Initialized for **Janta Creation** with `is_gst_registered = FALSE`, `invoice_prefix = 'JC'`, `default_tax_rate = 0.00`, and blank unverified owner, address, phone, email, GSTIN, footer, and return policy values.
 
-### `categories`
-| Column | Type | Constraints | Notes |
-| --- | --- | --- | --- |
-| `id` | `UUID` | `PRIMARY KEY` | |
-| `name` | `VARCHAR(100)` | `UNIQUE, NOT NULL, INDEX` | e.g., `Travelling Bags` |
-| `description` | `VARCHAR(255)` | `NULL` | Optional notes |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL` | UTC timestamp |
+### `document_counters` *(Day 3 — Migration `0003`)*
+- Stores monotonic atomic counters keyed by `counter_key` (`PRIMARY KEY`, `last_value >= 0`).
+- Locked with `SELECT ... FOR UPDATE` + SQLAlchemy `populate_existing=True` for concurrent-safe generation of internal barcodes (`JC_BARCODE` -> `JC-100001+`), invoices (`JC-YYYYMMDD-NNNN`), purchase references (`PO-YYYYMMDD-NNNN`), and return numbers (`RET-YYYYMMDD-NNNN`).
 
-### `products`
-| Column | Type | Constraints | Notes |
-| --- | --- | --- | --- |
-| `id` | `UUID` | `PRIMARY KEY` | |
-| `name` | `VARCHAR(200)` | `NOT NULL, INDEX` | Product display title |
-| `sku` | `VARCHAR(64)` | `UNIQUE, NOT NULL, INDEX` | Normalized uppercase |
-| `barcode` | `VARCHAR(64)` | `UNIQUE, NOT NULL, INDEX` | Numeric EAN/barcode |
-| `category_id` | `UUID` | `FK -> categories.id (ON DELETE RESTRICT), INDEX` | Normalized category link |
-| `brand`, `colour`, `size` | `VARCHAR` | `NOT NULL` | Variant attributes |
-| `purchase_price` | `NUMERIC(12, 2)` | `NOT NULL, CHECK (purchase_price > 0)` | Current unit cost |
-| `selling_price` | `NUMERIC(12, 2)` | `NOT NULL, CHECK (selling_price >= purchase_price)` | Current unit retail price |
-| `stock_quantity` | `INTEGER` | `NOT NULL, CHECK (stock_quantity >= 0)` | Database-level negative-stock guard |
-| `reorder_threshold` | `INTEGER` | `NOT NULL, CHECK (reorder_threshold >= 0)` | Low-stock alert trigger |
-| `is_active` | `BOOLEAN` | `NOT NULL, INDEX` | Soft deletion flag (`FALSE` hides from POS while preserving `sale_items` FKs) |
-| `is_demo` | `BOOLEAN` | `NOT NULL` | Identifies seeded demo SKUs |
+### `products` *(Extended in Migration `0003`)*
+- Core fields: `id`, `name`, `sku` (unique), `barcode` (unique), `category_id` (`FK -> categories.id ON DELETE RESTRICT`), `brand`, `colour`, `size`, `purchase_price (> 0)`, `selling_price (>= purchase_price)`, `stock_quantity (>= 0)`, `reorder_threshold (>= 0)`, `is_active`, `is_demo`.
+- Day 3 extensions:
+  - `barcode_source`: `'INTERNAL' | 'MANUFACTURER'` (existing SKUs preserved as `'MANUFACTURER'`)
+  - `hsn_code`: `VARCHAR(16)` nullable
+  - `tax_rate`: `NUMERIC(5, 2)` (`0 <= tax_rate <= 28`)
+  - `tax_mode_override`: `NULL | 'EXCLUSIVE' | 'INCLUSIVE'`
+  - `image_url`: `VARCHAR(500)` nullable (validated http/https or safe local path)
 
-### `sales`
-| Column | Type | Constraints | Notes |
-| --- | --- | --- | --- |
-| `id` | `UUID` | `PRIMARY KEY` | |
-| `invoice_number` | `VARCHAR(40)` | `UNIQUE, NOT NULL, INDEX` | `INV-YYYYMMDD-NNNN` |
-| `idempotency_key` | `VARCHAR(128)` | `UNIQUE, NULL, INDEX` | Prevents duplicate checkout commits |
-| `cashier_id` | `UUID` | `FK -> users.id (ON DELETE RESTRICT), INDEX` | Authenticated cashier |
-| `customer_name` / `customer_phone` | `VARCHAR` | `customer_name NOT NULL` | Optional customer info |
-| `payment_method` | `VARCHAR(20)` | `NOT NULL, CHECK (payment_method IN ('Cash', 'UPI', 'Card'))` | Recorded tender mode |
-| `subtotal`, `discount_total`, `tax_amount`, `total_amount` | `NUMERIC(12, 2)` | `NOT NULL, CHECK (>= 0)` | Server-computed invoice figures |
-| `gross_profit` | `NUMERIC(12, 2)` | `NOT NULL` | Net pre-tax revenue minus historical item purchase costs |
-| `is_demo` | `BOOLEAN` | `NOT NULL` | Demo transaction marker |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL, INDEX` | Sale timestamp |
+### `sales` & `sale_items` *(Extended in Migration `0003`)*
+- **`sales` Day 3 columns:** `bill_type` (`'TAX_INVOICE' | 'RETAIL_BILL' | 'LEGACY_DEMO'`), `discount_mode` (`'AMOUNT' | 'PERCENT'`), `extra_discount_input`, `taxable_amount`, `cgst_amount`, `sgst_amount`, `igst_amount`, `tax_supply_type` (`'INTRA_STATE' | 'INTER_STATE'`), `tax_pricing_mode_snapshot`, `cash_received`, `change_returned`, plus nullable store snapshots (`store_name_snapshot`, `store_owner_snapshot`, `store_address_snapshot`, `store_city_snapshot`, `store_phone_snapshot`, `store_email_snapshot`, `store_gstin_snapshot`, `store_gst_registered_snapshot`, `invoice_footer_snapshot`, `return_policy_snapshot`, `store_logo_snapshot`, `currency_symbol_snapshot`).
+- **`sale_items` Day 3 columns:** `barcode_snapshot`, `hsn_code_snapshot`, `extra_discount_allocated`, `tax_rate_snapshot`, `tax_mode_snapshot`, `taxable_value`, `tax_amount`, `cgst_amount`, `sgst_amount`, `igst_amount`.
+- **Legacy Preservation Guarantee:** All 128 pre-existing Day 2 seeded sales keep `bill_type = 'LEGACY_DEMO'` and `NULL` store snapshots without fabricated tax/store details.
 
-### `sale_items`
-| Column | Type | Constraints | Notes |
-| --- | --- | --- | --- |
-| `id` | `UUID` | `PRIMARY KEY` | |
-| `sale_id` | `UUID` | `FK -> sales.id (ON DELETE CASCADE), INDEX` | Parent invoice |
-| `product_id` | `UUID` | `FK -> products.id (ON DELETE RESTRICT), INDEX` | Sold product |
-| `product_name_snapshot`, `sku_snapshot`, `category_name_snapshot` | `VARCHAR` | `NOT NULL` | Preserved even if product is renamed/recategorized |
-| `quantity` | `INTEGER` | `NOT NULL, CHECK (quantity > 0)` | Units sold |
-| `unit_purchase_cost` | `NUMERIC(12, 2)` | `NOT NULL, CHECK (unit_purchase_cost > 0)` | Cost snapshot at sale time |
-| `unit_selling_price` | `NUMERIC(12, 2)` | `NOT NULL, CHECK (unit_selling_price > 0)` | Selling price snapshot at sale time |
-| `discount_amount`, `line_total` | `NUMERIC(12, 2)` | `NOT NULL, CHECK (>= 0)` | Computed line totals |
+### `suppliers`, `purchases`, `purchase_items` *(Day 3 — Migration `0004`)*
+- `suppliers`: unique `name`, optional `gstin`, `contact_person`, `phone`, `email`, `address`, `is_active`.
+- `purchases`: unique `purchase_ref`, `supplier_id` (`ON DELETE RESTRICT`), partial unique index preventing duplicate non-empty `(supplier_id, lower(supplier_invoice_number))`, `status IN ('DRAFT', 'CONFIRMED')`, `subtotal`, `tax_amount`, `total_amount`.
+- `purchase_items`: `purchase_id` (`ON DELETE CASCADE`), `product_id` (`ON DELETE RESTRICT`), `quantity_received > 0`, `unit_purchase_cost > 0`, `tax_rate (0..28)`, `tax_amount`, `line_total`.
 
-### `stock_movements`
-| Column | Type | Constraints | Notes |
-| --- | --- | --- | --- |
-| `id` | `UUID` | `PRIMARY KEY` | |
-| `product_id` | `UUID` | `FK -> products.id (ON DELETE RESTRICT), INDEX` | Adjusted SKU |
-| `actor_id` | `UUID` | `FK -> users.id (ON DELETE RESTRICT), INDEX` | User responsible |
-| `sale_id` | `UUID` | `FK -> sales.id (ON DELETE SET NULL), NULL` | Linked invoice for `SALE` movements |
-| `movement_type` | `VARCHAR(32)` | `NOT NULL, CHECK (IN ('RESTOCK', 'ADJUSTMENT', 'SALE', 'INITIAL_SEED'))` | Audit category |
-| `previous_quantity`, `new_quantity` | `INTEGER` | `NOT NULL, CHECK (>= 0)` | Before/after stock |
-| `quantity_change` | `INTEGER` | `NOT NULL, CHECK (quantity_change != 0)` | Signed delta |
-| `reason` | `VARCHAR(255)` | `NOT NULL` | Human-readable audit note |
+### `sales_returns` & `return_items` *(Day 3 — Migration `0004`)*
+- `sales_returns`: unique `return_number`, unique `idempotency_key`, `sale_id` (`ON DELETE RESTRICT`), `processed_by_id` (`ON DELETE RESTRICT`), `refund_method IN ('Cash', 'UPI', 'Card')`, `reason`, `subtotal_refund`, `tax_refund`, `total_refund`, `profit_reversal`.
+- `return_items`: `return_id` (`ON DELETE CASCADE`), `sale_item_id` (`ON DELETE RESTRICT`), `product_id` (`ON DELETE RESTRICT`), `quantity > 0`, `condition IN ('RESELLABLE', 'DAMAGED')`, `net_refund_amount`, `tax_refund_amount`, `line_refund_total`, `cost_reversal_total`.
 
----
-
-## 3. Why Soft Deletion & Historical Snapshots Matter
-- **`ON DELETE RESTRICT` + `is_active = False`**: A product referenced by past `sale_items` or `stock_movements` cannot be physically deleted without breaking financial auditability. Setting `is_active = False` removes it from POS checkout while keeping all historical invoices valid.
-- **Cost/Price Snapshots**: Updating a supplier cost or retail price in `products` later never retroactively distorts historical revenue or gross profit on past `sales`.
+### `stock_movements` *(Extended in Migration `0004`)*
+- Allowed `movement_type` values: `'RESTOCK'`, `'ADJUSTMENT'`, `'SALE'`, `'INITIAL_SEED'`, `'PURCHASE'`, `'RETURN_RESTOCK'`, `'RETURN_DAMAGED'`.
+- Linked foreign keys: `sale_id`, `purchase_id`, `return_id` (`ON DELETE SET NULL`), plus `unit_cost_snapshot`.
+- Check constraint ensures `(quantity_change != 0 OR movement_type = 'RETURN_DAMAGED')` so damaged returns create audit entries without altering sellable inventory.

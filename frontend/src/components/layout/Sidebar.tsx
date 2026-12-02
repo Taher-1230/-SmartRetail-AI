@@ -2,8 +2,10 @@ import { NavLink } from 'react-router-dom'
 import {
   BarChart3,
   Boxes,
+  Building2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   LineChart,
   Package,
   Receipt,
@@ -12,16 +14,19 @@ import {
   Store,
   X,
 } from 'lucide-react'
+import { useApp } from '@/hooks/useApp'
 import { cn } from '@/utils/cn'
 
 const NAV_ITEMS = [
-  { label: 'Overview', to: '/', icon: BarChart3 },
-  { label: 'Point of Sale', to: '/pos', icon: ShoppingBag },
-  { label: 'Products', to: '/products', icon: Package },
-  { label: 'Inventory', to: '/inventory', icon: Boxes },
-  { label: 'Transactions', to: '/transactions', icon: Receipt },
-  { label: 'AI Intelligence', to: '/ai-intelligence', icon: LineChart },
-  { label: 'Settings', to: '/settings', icon: Settings },
+  { label: 'Overview', to: '/', icon: BarChart3, adminOnly: false },
+  { label: 'Point of Sale', to: '/pos', icon: ShoppingBag, adminOnly: false },
+  { label: 'Products', to: '/products', icon: Package, adminOnly: false },
+  { label: 'Inventory', to: '/inventory', icon: Boxes, adminOnly: false },
+  { label: 'Suppliers', to: '/suppliers', icon: Building2, adminOnly: false },
+  { label: 'Purchases', to: '/purchases', icon: ClipboardList, adminOnly: true },
+  { label: 'Transactions', to: '/transactions', icon: Receipt, adminOnly: false },
+  { label: 'AI Intelligence', to: '/ai-intelligence', icon: LineChart, adminOnly: false },
+  { label: 'Settings', to: '/settings', icon: Settings, adminOnly: false },
 ] as const
 
 interface SidebarProps {
@@ -37,6 +42,10 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
+  const { user } = useApp()
+  const isAdmin = user?.role === 'admin'
+  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin)
+
   return (
     <>
       {mobileOpen && (
@@ -97,7 +106,7 @@ export function Sidebar({
 
         {/* Navigation Links */}
         <nav className="flex-1 space-y-1 px-3 py-4">
-          {NAV_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon
             return (
               <NavLink

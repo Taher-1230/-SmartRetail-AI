@@ -17,6 +17,18 @@ export type DateRangePreset = '7d' | '30d' | '90d' | 'all'
 
 export type UserRole = 'admin' | 'employee'
 
+export type BarcodeSource = 'INTERNAL' | 'MANUFACTURER'
+
+export type TaxPricingMode = 'EXCLUSIVE' | 'INCLUSIVE'
+
+export type TaxSupplyType = 'INTRA_STATE' | 'INTER_STATE'
+
+export type DiscountMode = 'AMOUNT' | 'PERCENT'
+
+export type PrinterFormat = 'A4' | '80MM' | '58MM'
+
+export type BillType = 'TAX_INVOICE' | 'RETAIL_BILL' | 'LEGACY_DEMO'
+
 export interface User {
   id: string
   name: string
@@ -41,11 +53,16 @@ export interface Product {
   name: string
   sku: string
   barcode: string
+  barcodeSource: BarcodeSource
   categoryId: string
   category: string
   brand: string
   colour: string
   size: string
+  hsnCode?: string | null
+  taxRate: number
+  taxModeOverride?: TaxPricingMode | null
+  imageUrl?: string | null
   purchasePrice: number
   sellingPrice: number
   stockQuantity: number
@@ -60,10 +77,15 @@ export interface ProductInput {
   name: string
   sku: string
   barcode: string
+  barcodeSource?: BarcodeSource
   categoryId: string
   brand: string
   colour: string
   size: string
+  hsnCode?: string | null
+  taxRate?: number
+  taxModeOverride?: TaxPricingMode | null
+  imageUrl?: string | null
   purchasePrice: number
   sellingPrice: number
   stockQuantity: number
@@ -74,10 +96,15 @@ export interface ProductUpdateInput {
   name?: string
   sku?: string
   barcode?: string
+  barcodeSource?: BarcodeSource
   categoryId?: string
   brand?: string
   colour?: string
   size?: string
+  hsnCode?: string | null
+  taxRate?: number
+  taxModeOverride?: TaxPricingMode | null
+  imageUrl?: string | null
   purchasePrice?: number
   sellingPrice?: number
   reorderThreshold?: number
@@ -92,7 +119,16 @@ export interface InventoryAdjustment {
   actorId?: string
   adjustedBy: string
   saleId?: string | null
-  movementType: 'RESTOCK' | 'ADJUSTMENT' | 'SALE' | 'INITIAL_SEED'
+  purchaseId?: string | null
+  returnId?: string | null
+  movementType:
+    | 'RESTOCK'
+    | 'ADJUSTMENT'
+    | 'SALE'
+    | 'INITIAL_SEED'
+    | 'PURCHASE'
+    | 'RETURN_RESTOCK'
+    | 'RETURN_DAMAGED'
   previousQuantity: number
   quantityChange: number
   newQuantity: number
@@ -117,11 +153,21 @@ export interface TransactionItem {
   productId: string
   productName: string
   sku: string
+  barcode?: string | null
   category: string
+  hsnCode?: string | null
   quantity: number
   unitPrice: number
   unitCost: number
   discountAmount: number
+  extraDiscountAllocated?: number
+  taxRate?: number | null
+  taxMode?: string | null
+  taxableValue?: number | null
+  taxAmount?: number
+  cgstAmount?: number
+  sgstAmount?: number
+  igstAmount?: number
   lineTotal: number
 }
 
@@ -132,18 +178,42 @@ export interface Transaction {
   customerName: string
   customerPhone?: string | null
   paymentMethod: PaymentMethod
+  billType: BillType
+  discountMode?: DiscountMode
+  extraDiscountInput?: number
   items: TransactionItem[]
   subtotal: number
   discountTotal: number
+  taxableAmount?: number | null
   taxAmount: number
+  cgstAmount?: number
+  sgstAmount?: number
+  igstAmount?: number
+  taxSupplyType?: TaxSupplyType
+  taxPricingModeSnapshot?: string
   totalAmount: number
   grossProfit: number
+  cashReceived?: number | null
+  changeReturned?: number | null
+  storeNameSnapshot?: string | null
+  storeOwnerSnapshot?: string | null
+  storeAddressSnapshot?: string | null
+  storeCitySnapshot?: string | null
+  storePhoneSnapshot?: string | null
+  storeEmailSnapshot?: string | null
+  storeGstinSnapshot?: string | null
+  storeGstRegisteredSnapshot?: boolean | null
+  invoiceFooterSnapshot?: string | null
+  returnPolicySnapshot?: string | null
+  storeLogoSnapshot?: string | null
+  currencySymbolSnapshot?: string | null
   cashierName: string
   isDemo?: boolean
 }
 
 export interface DashboardMetrics {
   totalRevenue: number
+  taxCollected?: number
   grossProfit: number
   profitMarginPercent: number
   totalTransactions: number
@@ -154,16 +224,30 @@ export interface DashboardMetrics {
 }
 
 export interface StoreSettings {
+  id?: string
   storeName: string
   ownerName: string
-  gstin: string
+  logoDataUrl?: string | null
   address: string
-  city: string
+  cityStatePin: string
   phone: string
   email: string
+  isGstRegistered: boolean
+  gstin?: string | null
+  storeStateCode: string
+  invoicePrefix: string
+  currencyCode: string
+  currencySymbol: string
+  taxPricingMode: TaxPricingMode
+  defaultTaxRate: number
+  defaultPrinterFormat: PrinterFormat
   defaultReorderThreshold: number
-  gstRatePercent: number
+  invoiceFooter: string
+  returnPolicy: string
+  updatedAt?: string
 }
+
+export type StoreSettingsUpdate = Omit<StoreSettings, 'id' | 'currencyCode' | 'currencySymbol' | 'updatedAt'>
 
 export interface CartItem {
   product: Product
@@ -232,4 +316,164 @@ export interface ApiErrorResponse {
   detail: string
   code: string
   fieldErrors?: ApiFieldError[]
+}
+
+export interface Supplier {
+  id: string
+  name: string
+  contactPerson: string
+  phone: string
+  email: string | null
+  address: string
+  gstin: string | null
+  isActive: boolean
+  purchaseCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SupplierInput {
+  name: string
+  contactPerson?: string
+  phone?: string
+  email?: string | null
+  address?: string
+  gstin?: string | null
+}
+
+export interface PurchaseItem {
+  id: string
+  productId: string
+  productName: string
+  sku: string
+  quantityReceived: number
+  unitPurchaseCost: number
+  taxRate: number
+  taxAmount: number
+  lineTotal: number
+}
+
+export interface Purchase {
+  id: string
+  purchaseRef: string
+  supplierId: string
+  supplierName: string
+  supplierInvoiceNumber: string
+  purchaseDate: string
+  status: 'DRAFT' | 'CONFIRMED'
+  subtotal: number
+  taxAmount: number
+  totalAmount: number
+  notes: string
+  createdByName: string
+  confirmedByName?: string | null
+  confirmedAt?: string | null
+  createdAt: string
+  items: PurchaseItem[]
+}
+
+export interface PurchaseCreateInput {
+  supplierId: string
+  supplierInvoiceNumber?: string
+  purchaseDate: string
+  notes?: string
+  confirmImmediately?: boolean
+  items: Array<{
+    productId: string
+    quantityReceived: number
+    unitPurchaseCost: number
+    taxRate: number
+  }>
+}
+
+export type ReturnCondition = 'RESELLABLE' | 'DAMAGED'
+
+export interface ReturnableSaleItem {
+  saleItemId: string
+  productId: string
+  productName: string
+  sku: string
+  originalQuantity: number
+  alreadyReturnedQuantity: number
+  remainingReturnableQuantity: number
+  unitPrice: number
+  lineTotal: number
+}
+
+export interface ReturnableSaleLookup {
+  saleId: string
+  invoiceNumber: string
+  customerName: string
+  paymentMethod: PaymentMethod
+  totalAmount: number
+  createdAt: string
+  items: ReturnableSaleItem[]
+}
+
+export interface ReturnItem {
+  id: string
+  saleItemId: string
+  productId: string
+  productName: string
+  sku: string
+  quantity: number
+  condition: ReturnCondition
+  netRefundAmount: number
+  taxRefundAmount: number
+  lineRefundTotal: number
+}
+
+export interface SalesReturn {
+  id: string
+  returnNumber: string
+  saleId: string
+  invoiceNumber: string
+  processedByName: string
+  refundMethod: PaymentMethod
+  reason: string
+  subtotalRefund: number
+  taxRefund: number
+  totalRefund: number
+  profitReversal?: number | null
+  createdAt: string
+  items: ReturnItem[]
+}
+
+export interface SalesReturnCreateInput {
+  saleId: string
+  refundMethod: PaymentMethod
+  reason: string
+  idempotencyKey?: string
+  items: Array<{
+    saleItemId: string
+    quantity: number
+    condition: ReturnCondition
+  }>
+}
+
+export interface ImportRowPreview {
+  rowNumber: number
+  sku: string
+  name: string
+  barcode: string
+  barcodeSource: BarcodeSource
+  category: string
+  brand: string
+  colour: string
+  size: string
+  hsnCode?: string | null
+  taxRate: number
+  purchasePrice: number
+  sellingPrice: number
+  stockQuantity: number
+  reorderThreshold: number
+  valid: boolean
+  errors: string[]
+}
+
+export interface ImportPreviewResponse {
+  totalRows: number
+  validCount: number
+  invalidCount: number
+  rows: ImportRowPreview[]
 }

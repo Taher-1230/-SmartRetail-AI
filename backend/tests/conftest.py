@@ -20,6 +20,13 @@ from app.main import app  # noqa: E402
 from app.models import Category, User  # noqa: E402
 from app.utils.security import hash_password  # noqa: E402
 
+get_settings.cache_clear()
+_boot_settings = get_settings()
+if not _boot_settings.database_url.startswith("sqlite+pysqlite:///:memory:"):
+    raise RuntimeError(
+        "Refusing to run default test suite against a non-memory database URL."
+    )
+
 
 @event.listens_for(Engine, "connect")
 def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:

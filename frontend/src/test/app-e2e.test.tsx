@@ -38,11 +38,16 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
       name: 'Skyline Hardside Cabin Trolley',
       sku: 'SR-TB-001',
       barcode: '8901425001012',
+      barcodeSource: 'MANUFACTURER' as 'INTERNAL' | 'MANUFACTURER',
       categoryId: 'cat-1',
       category: 'Travelling Bags',
       brand: 'Skybags',
       colour: 'Midnight Blue',
       size: '55 cm',
+      hsnCode: '42021220' as string | null,
+      taxRate: 12,
+      taxModeOverride: null as 'EXCLUSIVE' | 'INCLUSIVE' | null,
+      imageUrl: null as string | null,
       purchasePrice: 2450,
       sellingPrice: 3699,
       stockQuantity: 10,
@@ -61,6 +66,9 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
       createdAt: '2026-12-01T10:00:00Z',
       customerName: 'Aarav Mehta',
       paymentMethod: 'UPI',
+      billType: 'LEGACY_DEMO',
+      discountMode: 'AMOUNT',
+      extraDiscountInput: 0,
       items: [
         {
           id: 'si-0',
@@ -86,6 +94,49 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
   ]
 
   const movements: Array<Record<string, unknown>> = []
+  let suppliers = [
+    {
+      id: 'sup-1',
+      name: 'Bombay Travel Goods',
+      contactPerson: 'Suresh Shah',
+      phone: '9820012345',
+      email: null as string | null,
+      address: 'Crawford Market, Mumbai',
+      gstin: null as string | null,
+      isActive: true,
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+  ]
+  let purchases = [
+    {
+      id: 'po-1',
+      purchaseRef: 'PO-20261202-0001',
+      supplierId: 'sup-1',
+      supplierName: 'Bombay Travel Goods',
+      supplierInvoiceNumber: 'BTG-101',
+      purchaseDate: '2026-12-02',
+      status: 'DRAFT',
+      notes: null as string | null,
+      subtotal: 12250,
+      taxAmount: 0,
+      totalCost: 12250,
+      confirmedAt: null as string | null,
+      createdAt: '2026-12-02T09:00:00Z',
+      items: [
+        {
+          id: 'pi-1',
+          productId: 'prod-1',
+          productName: 'Skyline Hardside Cabin Trolley',
+          sku: 'SR-TB-001',
+          quantityReceived: 5,
+          unitPurchaseCost: 2450,
+          taxRate: 0,
+          lineTotal: 12250,
+        },
+      ],
+    },
+  ]
+  const returns: Array<Record<string, unknown>> = []
 
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -111,6 +162,31 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
     }
 
     if (path === '/api/auth/me') return jsonResponse(user)
+    if (path === '/api/store-settings' && method === 'GET') {
+      return jsonResponse({
+        id: 'store-1',
+        storeName: 'Janta Creation',
+        ownerName: '',
+        logoDataUrl: null,
+        address: '',
+        cityStatePin: '',
+        phone: '',
+        email: '',
+        isGstRegistered: false,
+        gstin: null,
+        storeStateCode: '',
+        invoicePrefix: 'JC',
+        currencyCode: 'INR',
+        currencySymbol: '₹',
+        taxPricingMode: 'EXCLUSIVE',
+        defaultTaxRate: 0,
+        defaultPrinterFormat: '80MM',
+        defaultReorderThreshold: 5,
+        invoiceFooter: '',
+        returnPolicy: '',
+        updatedAt: '2026-12-02T00:00:00Z',
+      })
+    }
     if (path === '/api/categories' && method === 'GET') return jsonResponse(categories)
     if (path === '/api/users' && method === 'GET') return jsonResponse([user])
 
@@ -187,11 +263,16 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
         name: String(body.name),
         sku: String(body.sku),
         barcode: String(body.barcode),
+        barcodeSource: ((body.barcodeSource as 'INTERNAL' | 'MANUFACTURER' | undefined) ?? 'INTERNAL'),
         categoryId: String(body.categoryId),
         category: 'Travelling Bags',
         brand: String(body.brand),
         colour: String(body.colour),
         size: String(body.size),
+        hsnCode: (body.hsnCode as string | null | undefined) ?? null,
+        taxRate: Number(body.taxRate ?? 0),
+        taxModeOverride: null,
+        imageUrl: null,
         purchasePrice: Number(body.purchasePrice),
         sellingPrice: Number(body.sellingPrice),
         stockQuantity: Number(body.stockQuantity),
@@ -232,10 +313,16 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
       target.stockQuantity -= line.quantity
       const createdSale = {
         id: `sale-${sales.length + 1}`,
-        invoiceNumber: `INV-20261202-000${sales.length + 1}`,
+        invoiceNumber: `JC-20261202-000${sales.length + 1}`,
         createdAt: new Date().toISOString(),
         customerName: body.customerName || 'Walk-in Customer',
         paymentMethod: body.paymentMethod,
+        billType: 'RETAIL_BILL',
+        discountMode: 'AMOUNT',
+        extraDiscountInput: body.extraDiscountAmount ?? 0,
+        taxSupplyType: 'INTRA_STATE',
+        taxPricingModeSnapshot: 'EXCLUSIVE',
+        storeNameSnapshot: 'Janta Creation',
         items: [
           {
             id: `si-${sales.length + 1}`,
@@ -300,6 +387,71 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
       ])
     }
 
+    if (path === '/api/suppliers' && method === 'GET') {
+      return jsonResponse(suppliers)
+    }
+
+    if (path === '/api/suppliers' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      const created = {
+        id: `sup-${suppliers.length + 1}`,
+        name: String(body.name),
+        contactPerson: String(body.contactPerson ?? ''),
+        phone: String(body.phone ?? ''),
+        email: (body.email as string | null) ?? null,
+        address: String(body.address ?? ''),
+        gstin: (body.gstin as string | null) ?? null,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      }
+      suppliers = [created, ...suppliers]
+      return jsonResponse(created, 201)
+    }
+
+    if (path === '/api/purchases' && method === 'GET') {
+      return jsonResponse(purchases)
+    }
+
+    if (path === '/api/purchases/po-1/confirm' && method === 'POST') {
+      purchases = purchases.map((po) =>
+        po.id === 'po-1' ? { ...po, status: 'CONFIRMED', confirmedAt: new Date().toISOString() } : po,
+      )
+      products = products.map((p) => (p.id === 'prod-1' ? { ...p, stockQuantity: p.stockQuantity + 5 } : p))
+      return jsonResponse(purchases[0])
+    }
+
+    if (path === '/api/returns' && method === 'GET') {
+      return jsonResponse(returns)
+    }
+
+    if (path.startsWith('/api/returns/by-invoice/') && method === 'GET') {
+      const inv = decodeURIComponent(path.split('/').pop() ?? '')
+      const sale = sales.find((s) => s.invoiceNumber === inv)
+      if (!sale) {
+        return jsonResponse({ detail: 'Invoice not found', code: 'SALE_NOT_FOUND' }, 404)
+      }
+      return jsonResponse({
+        saleId: sale.id,
+        invoiceNumber: sale.invoiceNumber,
+        createdAt: sale.createdAt,
+        customerName: sale.customerName,
+        paymentMethod: sale.paymentMethod,
+        billType: sale.billType,
+        items: sale.items.map((it) => ({
+          saleItemId: it.id,
+          productId: it.productId,
+          productName: it.productName,
+          sku: it.sku,
+          soldQuantity: it.quantity,
+          alreadyReturnedQuantity: 0,
+          remainingReturnableQuantity: it.quantity,
+          unitPrice: it.unitPrice,
+          taxRateSnapshot: 0,
+          lineTotal: it.lineTotal,
+        })),
+      })
+    }
+
     return jsonResponse({ detail: 'Not found', code: 'NOT_FOUND' }, 404)
   })
 }
@@ -343,18 +495,25 @@ describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () 
     await user.click(screen.getByRole('button', { name: /add by barcode/i }))
 
     expect(await screen.findByText(/current bill \(1 items\)/i)).toBeInTheDocument()
+    // Repeated barcode scan increments cart qty to 2
+    await user.type(barcodeInput, '8901425001012')
+    await user.click(screen.getByRole('button', { name: /add by barcode/i }))
+    expect(await screen.findByText(/current bill \(2 items\)/i)).toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: /complete checkout/i }))
+    const confirmDialog = await screen.findByRole('dialog')
+    await user.click(within(confirmDialog).getByRole('button', { name: /^confirm/i }))
 
     const receiptDialog = await screen.findByRole('dialog')
-    expect(within(receiptDialog).getByText(/tax invoice receipt/i)).toBeInTheDocument()
-    const newInvoice = within(receiptDialog).getByText(/^INV-\d{8}-\d{4}$/).textContent!
-    await user.click(within(receiptDialog).getByRole('button', { name: /print receipt/i }))
+    expect(within(receiptDialog).getByText(/ordinary retail bill/i)).toBeInTheDocument()
+    const newInvoice = within(receiptDialog).getByText(/^(INV|JC)-\d{8}-\d{4}$/).textContent!
+    await user.click(within(receiptDialog).getByRole('button', { name: /^print \(80mm\)$/i }))
     expect(printSpy).toHaveBeenCalledTimes(1)
     await user.click(within(receiptDialog).getByRole('button', { name: /^close$/i }))
 
-    // Stock deducted from 10 -> 9
+    // Stock deducted from 10 -> 8
     const trolleyCard = screen.getByText('Skyline Hardside Cabin Trolley').closest('button')!
-    expect(within(trolleyCard).getByText(/9 in stock/i)).toBeInTheDocument()
+    expect(within(trolleyCard).getByText(/8 in stock/i)).toBeInTheDocument()
 
     // Transactions page shows newly created invoice
     await user.click(screen.getByRole('link', { name: /^transactions$/i }))
@@ -381,5 +540,37 @@ describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () 
     })
     expect(screen.queryByRole('button', { name: /add product/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /deactivate/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /import csv\/xlsx/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^purchases$/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: /^transactions$/i }))
+    expect(await screen.findByText('INV-20261201-0001')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /process return/i })).not.toBeInTheDocument()
+  })
+
+  it('supports P1 Suppliers, Purchase confirmation, and Sales Return invoice lookup for admin', async () => {
+    globalThis.fetch = createBackendFetchMock({ role: 'admin' })
+    const user = userEvent.setup()
+
+    render(<App />)
+    await user.type(await screen.findByLabelText(/email address/i), 'admin@smartretail.example')
+    await user.type(screen.getByLabelText(/password/i), 'ValidPass123!')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    await user.click(await screen.findByRole('link', { name: /^suppliers$/i }))
+    expect(await screen.findByText('Bombay Travel Goods')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: /^purchases$/i }))
+    expect(await screen.findByText('PO-20261202-0001')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /confirm receipt/i }))
+    expect(await screen.findByText('CONFIRMED')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: /^transactions$/i }))
+    await user.click(await screen.findByRole('button', { name: /process return/i }))
+    const dialog = await screen.findByRole('dialog')
+    const lookupInput = within(dialog).getByLabelText(/invoice number/i)
+    await user.type(lookupInput, 'INV-20261201-0001')
+    await user.click(within(dialog).getByRole('button', { name: /lookup/i }))
+    expect(await within(dialog).findByText('Skyline Hardside Cabin Trolley')).toBeInTheDocument()
   })
 })

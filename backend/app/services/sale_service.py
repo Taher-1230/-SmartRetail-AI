@@ -1,27 +1,23 @@
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.config import get_settings
 from app.models.product import Product
 from app.models.sale import Sale, SaleItem
 from app.models.stock_movement import StockMovement
 from app.models.user import User
 from app.schemas.sale import SaleCreateRequest, SaleItemRead, SaleRead
+from app.services import counter_service, store_setting_service
 from app.utils.errors import ApiError
-
-TWO_PLACES = Decimal("0.01")
-
-
-def _quantize(value: Decimal) -> Decimal:
-    return value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+from app.utils.tax import TaxLineInput, compute_sale_totals, q2
 
 
-def to_sale_read(sale: Sale) -> SaleRead:
+def to_sale_read(sale: Sale, *, include_profit: bool = True) -> SaleRead:
     return SaleRead(
         id=sale.id,
         invoice_number=sale.invoice_number,
@@ -29,43 +25,62 @@ def to_sale_read(sale: Sale) -> SaleRead:
         customer_name=sale.customer_name,
         customer_phone=sale.customer_phone,
         payment_method=sale.payment_method,  # type: ignore[arg-type]
+        bill_type=sale.bill_type,  # type: ignore[arg-type]
+        discount_mode=sale.discount_mode,  # type: ignore[arg-type]
+        extra_discount_input=sale.extra_discount_input,
         items=[
             SaleItemRead(
                 id=item.id,
                 product_id=item.product_id,
                 product_name=item.product_name_snapshot,
                 sku=item.sku_snapshot,
+                barcode=item.barcode_snapshot,
                 category=item.category_name_snapshot,
+                hsn_code=item.hsn_code_snapshot,
                 quantity=item.quantity,
-                unit_cost=item.unit_purchase_cost,
+                unit_cost=item.unit_purchase_cost if include_profit else None,
                 unit_price=item.unit_selling_price,
                 discount_amount=item.discount_amount,
+                extra_discount_allocated=item.extra_discount_allocated,
+                tax_rate=item.tax_rate_snapshot,
+                tax_mode=item.tax_mode_snapshot,
+                taxable_value=item.taxable_value,
+                tax_amount=item.tax_amount,
+                cgst_amount=item.cgst_amount,
+                sgst_amount=item.sgst_amount,
+                igst_amount=item.igst_amount,
                 line_total=item.line_total,
             )
             for item in sale.items
         ],
         subtotal=sale.subtotal,
         discount_total=sale.discount_total,
+        taxable_amount=sale.taxable_amount,
         tax_amount=sale.tax_amount,
+        cgst_amount=sale.cgst_amount,
+        sgst_amount=sale.sgst_amount,
+        igst_amount=sale.igst_amount,
+        tax_supply_type=sale.tax_supply_type,  # type: ignore[arg-type]
+        tax_pricing_mode_snapshot=sale.tax_pricing_mode_snapshot,
         total_amount=sale.total_amount,
-        gross_profit=sale.gross_profit,
+        gross_profit=sale.gross_profit if include_profit else None,
+        cash_received=sale.cash_received,
+        change_returned=sale.change_returned,
+        store_name_snapshot=sale.store_name_snapshot,
+        store_owner_snapshot=sale.store_owner_snapshot,
+        store_address_snapshot=sale.store_address_snapshot,
+        store_city_snapshot=sale.store_city_snapshot,
+        store_phone_snapshot=sale.store_phone_snapshot,
+        store_email_snapshot=sale.store_email_snapshot,
+        store_gstin_snapshot=sale.store_gstin_snapshot,
+        store_gst_registered_snapshot=sale.store_gst_registered_snapshot,
+        invoice_footer_snapshot=sale.invoice_footer_snapshot,
+        return_policy_snapshot=sale.return_policy_snapshot,
+        store_logo_snapshot=sale.store_logo_snapshot,
+        currency_symbol_snapshot=sale.currency_symbol_snapshot,
         cashier_name=sale.cashier.name if sale.cashier else "Staff",
         is_demo=sale.is_demo,
     )
-
-
-def _generate_invoice_number(db: Session, now: datetime) -> str:
-    date_part = now.strftime("%Y%m%d")
-    prefix = f"INV-{date_part}-"
-    existing_count = db.scalar(
-        select(func.count(Sale.id)).where(Sale.invoice_number.like(f"{prefix}%"))
-    ) or 0
-    seq = int(existing_count) + 1
-    candidate = f"{prefix}{seq:04d}"
-    while db.scalar(select(Sale.id).where(Sale.invoice_number == candidate)) is not None:
-        seq += 1
-        candidate = f"{prefix}{seq:04d}"
-    return candidate
 
 
 def create_sale_checkout(
@@ -77,7 +92,6 @@ def create_sale_checkout(
 ) -> SaleRead:
     idempotency_key = (header_idempotency_key or payload.idempotency_key or "").strip() or None
 
-    # Idempotency check: return previously committed sale for duplicate submission
     if idempotency_key is not None:
         existing_sale = db.scalar(
             select(Sale)
@@ -87,7 +101,6 @@ def create_sale_checkout(
         if existing_sale is not None:
             return to_sale_read(existing_sale)
 
-    # Aggregate requested quantities per product in deterministic order to avoid deadlocks
     requested_by_product: dict[uuid.UUID, tuple[int, Decimal]] = {}
     for item in payload.items:
         if item.product_id in requested_by_product:
@@ -102,11 +115,14 @@ def create_sale_checkout(
     sorted_product_ids = sorted(requested_by_product.keys(), key=str)
 
     try:
+        store = store_setting_service.get_or_create_store_setting(db)
+
         stmt = (
             select(Product)
             .options(selectinload(Product.category))
             .where(Product.id.in_(sorted_product_ids))
             .order_by(Product.id)
+            .execution_options(populate_existing=True)
         )
         if db.get_bind().dialect.name == "postgresql":
             stmt = stmt.with_for_update(of=Product)
@@ -118,14 +134,11 @@ def create_sale_checkout(
             missing = next(pid for pid in sorted_product_ids if pid not in product_map)
             raise ApiError(404, f"Product {missing} not found.", "PRODUCT_NOT_FOUND")
 
-        settings = get_settings()
-        gst_rate = Decimal(str(settings.default_gst_rate_percent))
-
-        subtotal = Decimal("0.00")
-        item_discount_sum = Decimal("0.00")
-        total_cost = Decimal("0.00")
-        sale_items: list[SaleItem] = []
-        movement_records: list[tuple[Product, int, int, int]] = []
+        tax_inputs: list[TaxLineInput] = []
+        ordered_products: list[tuple[Product, int]] = []
+        store_mode: Literal["EXCLUSIVE", "INCLUSIVE"] = (
+            "INCLUSIVE" if store.tax_pricing_mode == "INCLUSIVE" else "EXCLUSIVE"
+        )
 
         for pid in sorted_product_ids:
             product = product_map[pid]
@@ -145,15 +158,50 @@ def create_sale_checkout(
                     "INSUFFICIENT_STOCK",
                 )
 
-            # Server-authoritative prices and line calculations
-            gross_line = _quantize(product.selling_price * qty)
-            item_discount = _quantize((gross_line * discount_pct) / Decimal("100"))
-            line_total = gross_line - item_discount
+            item_mode: Literal["EXCLUSIVE", "INCLUSIVE"] = (
+                product.tax_mode_override  # type: ignore[assignment]
+                if product.tax_mode_override in {"EXCLUSIVE", "INCLUSIVE"}
+                else store_mode
+            )
+            tax_inputs.append(
+                TaxLineInput(
+                    unit_selling_price=product.selling_price,
+                    unit_purchase_cost=product.purchase_price,
+                    quantity=qty,
+                    discount_percent=discount_pct,
+                    tax_rate=product.tax_rate,
+                    tax_mode=item_mode,
+                )
+            )
+            ordered_products.append((product, qty))
 
-            subtotal += gross_line
-            item_discount_sum += item_discount
-            total_cost += _quantize(product.purchase_price * qty)
+        try:
+            computed = compute_sale_totals(
+                tax_inputs,
+                is_gst_registered=bool(store.is_gst_registered),
+                discount_mode=payload.discount_mode,
+                extra_discount_value=payload.extra_discount_amount,
+                tax_supply_type=payload.tax_supply_type,
+            )
+        except ValueError as exc:
+            raise ApiError(400, str(exc), "EXCESSIVE_DISCOUNT") from exc
 
+        cash_received_val: Decimal | None = None
+        change_returned_val: Decimal | None = None
+        if payload.payment_method == "Cash" and payload.cash_received is not None:
+            cash_received_val = q2(payload.cash_received)
+            if cash_received_val < computed.total_amount:
+                raise ApiError(
+                    400,
+                    f"Cash received ({cash_received_val}) is less than grand total ({computed.total_amount}).",
+                    "INSUFFICIENT_CASH",
+                )
+            change_returned_val = cash_received_val - computed.total_amount
+
+        sale_items: list[SaleItem] = []
+        movement_records: list[tuple[Product, int, int, int]] = []
+        for idx, (product, qty) in enumerate(ordered_products):
+            line = computed.lines[idx]
             prev_stock = product.stock_quantity
             new_stock = prev_stock - qty
             product.stock_quantity = new_stock
@@ -163,45 +211,66 @@ def create_sale_checkout(
                     product_id=product.id,
                     product_name_snapshot=product.name,
                     sku_snapshot=product.sku,
+                    barcode_snapshot=product.barcode,
                     category_name_snapshot=product.category.name if product.category else "",
+                    hsn_code_snapshot=product.hsn_code,
                     quantity=qty,
                     unit_purchase_cost=product.purchase_price,
                     unit_selling_price=product.selling_price,
-                    discount_amount=item_discount,
-                    line_total=line_total,
+                    discount_amount=line.item_discount,
+                    extra_discount_allocated=line.extra_discount_allocated,
+                    tax_rate_snapshot=line.effective_tax_rate,
+                    tax_mode_snapshot=line.effective_tax_mode,
+                    taxable_value=line.taxable_value,
+                    tax_amount=line.tax_amount,
+                    cgst_amount=line.cgst_amount,
+                    sgst_amount=line.sgst_amount,
+                    igst_amount=line.igst_amount,
+                    line_total=line.line_total,
                 )
             )
             movement_records.append((product, prev_stock, -qty, new_stock))
 
-        max_extra_discount = max(Decimal("0.00"), subtotal - item_discount_sum)
-        extra_discount = _quantize(payload.extra_discount_amount)
-        if extra_discount > max_extra_discount:
-            raise ApiError(
-                400,
-                f"Bill discount ({extra_discount}) exceeds remaining payable subtotal ({max_extra_discount}).",
-                "EXCESSIVE_DISCOUNT",
-            )
-
-        discount_total = item_discount_sum + extra_discount
-        net_before_tax = max(Decimal("0.00"), subtotal - discount_total)
-        tax_amount = _quantize((net_before_tax * gst_rate) / Decimal("100"))
-        total_amount = net_before_tax + tax_amount
-        gross_profit = net_before_tax - total_cost
-
         now = datetime.now(timezone.utc)
+        invoice_number = counter_service.next_invoice_number(db, store.invoice_prefix, now)
+        is_demo_flag = bool(payload.is_demo and cashier.role == "admin")
+
         sale = Sale(
-            invoice_number=_generate_invoice_number(db, now),
+            invoice_number=invoice_number,
             idempotency_key=idempotency_key,
             cashier_id=cashier.id,
             customer_name=payload.customer_name,
             customer_phone=payload.customer_phone,
             payment_method=payload.payment_method,
-            subtotal=subtotal,
-            discount_total=discount_total,
-            tax_amount=tax_amount,
-            total_amount=total_amount,
-            gross_profit=gross_profit,
-            is_demo=False,
+            bill_type=computed.bill_type,
+            discount_mode=payload.discount_mode,
+            extra_discount_input=q2(payload.extra_discount_amount),
+            subtotal=computed.subtotal,
+            discount_total=computed.discount_total,
+            taxable_amount=computed.taxable_amount,
+            tax_amount=computed.tax_amount,
+            cgst_amount=computed.cgst_amount,
+            sgst_amount=computed.sgst_amount,
+            igst_amount=computed.igst_amount,
+            tax_supply_type=payload.tax_supply_type,
+            tax_pricing_mode_snapshot=store_mode,
+            total_amount=computed.total_amount,
+            gross_profit=computed.gross_profit,
+            cash_received=cash_received_val,
+            change_returned=change_returned_val,
+            store_name_snapshot=store.store_name,
+            store_owner_snapshot=store.owner_name,
+            store_address_snapshot=store.address,
+            store_city_snapshot=store.city_state_pin,
+            store_phone_snapshot=store.phone,
+            store_email_snapshot=store.email,
+            store_gstin_snapshot=store.gstin if store.is_gst_registered else None,
+            store_gst_registered_snapshot=bool(store.is_gst_registered),
+            invoice_footer_snapshot=store.invoice_footer,
+            return_policy_snapshot=store.return_policy,
+            store_logo_snapshot=store.logo_data_url,
+            currency_symbol_snapshot=store.currency_symbol,
+            is_demo=is_demo_flag,
             created_at=now,
             items=sale_items,
         )
@@ -219,7 +288,7 @@ def create_sale_checkout(
                     quantity_change=qty_change,
                     new_quantity=new_stock,
                     reason=f"POS sale {sale.invoice_number}",
-                    is_demo=False,
+                    is_demo=is_demo_flag,
                     created_at=now,
                 )
             )
@@ -230,7 +299,6 @@ def create_sale_checkout(
         raise
     except IntegrityError as exc:
         db.rollback()
-        # Handle concurrent idempotent request race cleanly
         if idempotency_key is not None:
             existing_sale = db.scalar(
                 select(Sale)
@@ -238,7 +306,7 @@ def create_sale_checkout(
                 .where(Sale.idempotency_key == idempotency_key)
             )
             if existing_sale is not None:
-                return to_sale_read(existing_sale)
+                return to_sale_read(existing_sale, include_profit=cashier.role == "admin")
         raise ApiError(409, "Checkout could not be completed due to a data conflict.", "CHECKOUT_CONFLICT") from exc
     except Exception:
         db.rollback()
@@ -250,7 +318,7 @@ def create_sale_checkout(
         .where(Sale.id == sale.id)
     )
     assert created is not None
-    return to_sale_read(created)
+    return to_sale_read(created, include_profit=cashier.role == "admin")
 
 
 def _range_cutoff(range_key: str) -> datetime | None:
@@ -269,8 +337,13 @@ def list_sales(
     q: str | None = None,
     payment_method: str | None = None,
     range_key: str = "90d",
+    exclude_demo: bool = False,
+    include_profit: bool = True,
 ) -> list[SaleRead]:
     stmt = select(Sale).options(joinedload(Sale.items), joinedload(Sale.cashier))
+
+    if exclude_demo:
+        stmt = stmt.where(Sale.is_demo.is_(False), Sale.bill_type != "LEGACY_DEMO")
 
     cutoff = _range_cutoff(range_key)
     if cutoff is not None:
@@ -286,18 +359,32 @@ def list_sales(
             or_(
                 Sale.invoice_number.ilike(pattern),
                 Sale.customer_name.ilike(pattern),
+                Sale.customer_phone.ilike(pattern),
                 Sale.id.in_(matching_sale_ids),
             )
         )
 
     stmt = stmt.order_by(Sale.created_at.desc())
     sales = db.scalars(stmt).unique().all()
-    return [to_sale_read(s) for s in sales]
+    return [to_sale_read(s, include_profit=include_profit) for s in sales]
 
 
-def get_sale_or_404(db: Session, sale_id: uuid.UUID) -> SaleRead:
+def get_sale_or_404(db: Session, sale_id: uuid.UUID, *, include_profit: bool = True) -> SaleRead:
     stmt = select(Sale).options(joinedload(Sale.items), joinedload(Sale.cashier)).where(Sale.id == sale_id)
     sale = db.scalar(stmt)
     if sale is None:
         raise ApiError(404, "Sale transaction not found.", "TRANSACTION_NOT_FOUND")
-    return to_sale_read(sale)
+    return to_sale_read(sale, include_profit=include_profit)
+
+
+def get_sale_by_invoice_or_404(db: Session, invoice_number: str) -> Sale:
+    cleaned = invoice_number.strip()
+    stmt = (
+        select(Sale)
+        .options(joinedload(Sale.items), joinedload(Sale.cashier))
+        .where(func.upper(Sale.invoice_number) == cleaned.upper())
+    )
+    sale = db.scalar(stmt)
+    if sale is None:
+        raise ApiError(404, f'Invoice "{cleaned}" not found.', "TRANSACTION_NOT_FOUND")
+    return sale

@@ -319,6 +319,20 @@ def test_atomic_checkout_rollback_idempotency_historical_snapshots_and_dashboard
     cat_decor = seeded_users_and_categories["cat_decor"]
 
     _login(client, "admin@smartretail.example", "AdminPass123!")
+    assert (
+        client.put(
+            "/api/store-settings",
+            json={
+                "storeName": "Janta Creation",
+                "isGstRegistered": True,
+                "gstin": "27AABCU9603R1ZM",
+                "invoicePrefix": "INV",
+                "taxPricingMode": "EXCLUSIVE",
+                "defaultTaxRate": "12.00",
+            },
+        ).status_code
+        == 200
+    )
     prod_a = _create_sample_product(
         client,
         str(cat_bags.id),
@@ -330,6 +344,7 @@ def test_atomic_checkout_rollback_idempotency_historical_snapshots_and_dashboard
         stock_quantity=10,
         reorder_threshold=4,
     )
+    client.patch(f"/api/products/{prod_a['id']}", json={"taxRate": "12.00"})
     prod_b = _create_sample_product(
         client,
         str(cat_decor.id),
@@ -341,6 +356,7 @@ def test_atomic_checkout_rollback_idempotency_historical_snapshots_and_dashboard
         stock_quantity=2,
         reorder_threshold=3,
     )
+    client.patch(f"/api/products/{prod_b['id']}", json={"taxRate": "12.00"})
     inactive_prod = _create_sample_product(
         client,
         str(cat_decor.id),
@@ -435,10 +451,11 @@ def test_atomic_checkout_rollback_idempotency_historical_snapshots_and_dashboard
     assert Decimal(str(sold_item_a["unitCost"])) == Decimal("2000.0")
     assert Decimal(str(fetched_sale["grossProfit"])) == Decimal("1700.0")
 
-    # 6. Dashboard calculations reflect actual DB records
+    # 6. Dashboard calculations reflect actual DB records (revenue kept separate from tax collected)
     summary = client.get("/api/dashboard/summary?range=30d").json()
     assert summary["totalTransactions"] == 1
-    assert Decimal(str(summary["totalRevenue"])) == Decimal("6944.0")
+    assert Decimal(str(summary["totalRevenue"])) == Decimal("6200.0")
+    assert Decimal(str(summary["taxCollected"])) == Decimal("744.0")
     assert Decimal(str(summary["grossProfit"])) == Decimal("1700.0")
     assert summary["lowStockCount"] == 1  # prod_b has 1 <= threshold 3
 

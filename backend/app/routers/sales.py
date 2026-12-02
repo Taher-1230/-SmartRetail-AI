@@ -32,7 +32,8 @@ def list_sales(
     q: str | None = Query(default=None),
     payment_method: str | None = Query(default=None, alias="paymentMethod"),
     range_key: str = Query(default="90d", alias="range"),
-    _current_user: User = Depends(get_current_user),
+    exclude_demo: bool = Query(default=False, alias="excludeDemo"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SaleListResponse:
     items = sale_service.list_sales(
@@ -40,6 +41,8 @@ def list_sales(
         q=q,
         payment_method=payment_method,
         range_key=range_key,
+        exclude_demo=exclude_demo,
+        include_profit=current_user.role == "admin",
     )
     return SaleListResponse(items=items, total=len(items))
 
@@ -47,7 +50,7 @@ def list_sales(
 @router.get("/{sale_id}", response_model=SaleRead)
 def get_sale(
     sale_id: uuid.UUID,
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> SaleRead:
-    return sale_service.get_sale_or_404(db, sale_id)
+    return sale_service.get_sale_or_404(db, sale_id, include_profit=current_user.role == "admin")

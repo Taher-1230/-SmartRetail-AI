@@ -6,7 +6,8 @@ import { authService } from '@/services/authService'
 import { categoryService } from '@/services/categoryService'
 import { inventoryService } from '@/services/inventoryService'
 import { productService } from '@/services/productService'
-import { storageService } from '@/services/storageService'
+import { DEFAULT_STORE_SETTINGS } from '@/services/storageService'
+import { storeSettingsService } from '@/services/storeSettingsService'
 import { transactionService, type CheckoutInput } from '@/services/transactionService'
 import type {
   CategoryRecord,
@@ -16,6 +17,7 @@ import type {
   ProductInput,
   ProductUpdateInput,
   StoreSettings,
+  StoreSettingsUpdate,
   Transaction,
   User,
 } from '@/types'
@@ -49,9 +51,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [stockAdjustments, setStockAdjustments] = useState<InventoryAdjustment[]>([])
   const [inventorySummary, setInventorySummary] =
     useState<InventorySummary>(EMPTY_INVENTORY_SUMMARY)
-  const [settings, setSettings] = useState<StoreSettings>(() =>
-    storageService.loadStorePreferences(),
-  )
+  const [settings, setSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS)
   const [globalSearch, setGlobalSearch] = useState('')
 
   const mountedRef = useRef(true)
@@ -68,6 +68,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTransactions([])
     setStockAdjustments([])
     setInventorySummary(EMPTY_INVENTORY_SUMMARY)
+    setSettings(DEFAULT_STORE_SETTINGS)
     setDataError(null)
   }, [])
 
@@ -75,11 +76,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setIsLoadingData(true)
     setDataError(null)
     try {
-      const [catList, invOverview, salesList, movementsList] = await Promise.all([
+      const [catList, invOverview, salesList, movementsList, storeCfg] = await Promise.all([
         categoryService.listCategories(),
         inventoryService.getOverview(),
         transactionService.listSales({ range: 'all' }),
         inventoryService.listMovements(150),
+        storeSettingsService.getSettings().catch(() => DEFAULT_STORE_SETTINGS),
       ])
       if (!mountedRef.current) return
       setCategories(catList)
@@ -87,6 +89,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setInventorySummary(invOverview.summary)
       setTransactions(salesList)
       setStockAdjustments(movementsList)
+      setSettings(storeCfg)
     } catch (err) {
       if (!mountedRef.current) return
       setDataError(extractErrorMessage(err, 'Failed to load store data from the server.'))
@@ -97,7 +100,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  // Handle global 401 unauthorized responses across the application
   useEffect(() => {
     setUnauthorizedHandler(() => {
       if (!mountedRef.current) return
@@ -116,7 +118,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null)
   }, [clearDomainState, showToast])
 
-  // Check existing HttpOnly cookie session on initial load
   useEffect(() => {
     let active = true
     ;(async () => {
@@ -246,8 +247,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [refreshAll],
   )
 
+  const saveStoreSettings = useCallback(
+    async (input: StoreSettingsUpdate): Promise<ActionResult<StoreSettings>> => {
+      try {
+        const saved = await storeSettingsService.updateSettings(input)
+        setSettings(saved)
+        return { ok: true, data: saved }
+      } catch (err) {
+        return { ok: false, error: extractErrorMessage(err, 'Could not save store settings.') }
+      }
+    },
+    [],
+  )
+
   const updateSettings = useCallback((next: StoreSettings) => {
-    storageService.saveStorePreferences(next)
     setSettings(next)
   }, [])
 
@@ -275,6 +288,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         removeProduct,
         adjustProductStock,
         completeCheckout,
+        saveStoreSettings,
         updateSettings,
       }}
     >

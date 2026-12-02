@@ -11,7 +11,9 @@ import { LoginPage } from '@/pages/LoginPage'
 import { OverviewPage } from '@/pages/OverviewPage'
 import { PointOfSalePage } from '@/pages/PointOfSalePage'
 import { ProductsPage } from '@/pages/ProductsPage'
+import { PurchasesPage } from '@/pages/PurchasesPage'
 import { SettingsPage } from '@/pages/SettingsPage'
+import { SuppliersPage } from '@/pages/SuppliersPage'
 import { TransactionsPage } from '@/pages/TransactionsPage'
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
@@ -52,6 +54,8 @@ export function App() {
               <Route path="/pos" element={<PointOfSalePage />} />
               <Route path="/products" element={<ProductsPage />} />
               <Route path="/inventory" element={<InventoryPage />} />
+              <Route path="/suppliers" element={<SuppliersPage />} />
+              <Route path="/purchases" element={<PurchasesPage />} />
               <Route path="/transactions" element={<TransactionsPage />} />
               <Route path="/ai-intelligence" element={<AiIntelligencePage />} />
               <Route path="/settings" element={<SettingsPage />} />

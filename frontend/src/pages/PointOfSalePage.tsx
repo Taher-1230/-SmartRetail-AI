@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Banknote,
   Barcode,
@@ -10,8 +10,11 @@ import {
   ShoppingBag,
   Smartphone,
   Trash2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react'
-import { PrintableReceiptModal } from '@/components/pos/PrintableReceiptModal'
+import { InvoicePrintModal } from '@/components/pos/InvoicePrintModal'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { StockStatusBadge } from '@/components/shared/StockStatusBadge'
@@ -26,13 +29,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { useApp } from '@/hooks/useApp'
 import { useToast } from '@/hooks/useToast'
 import { ApiClientError } from '@/services/apiClient'
 import { productService } from '@/services/productService'
-import type { CartItem, PaymentMethod, Product, Transaction } from '@/types'
+import { storageService } from '@/services/storageService'
+import type {
+  CartItem,
+  DiscountMode,
+  PaymentMethod,
+  Product,
+  TaxSupplyType,
+  Transaction,
+} from '@/types'
 import { getStockStatus } from '@/utils/calculations'
 import { formatINR } from '@/utils/formatters'
+import { computePosPreviewTotals } from '@/utils/posCalculations'
+import { playScannerFeedback } from '@/utils/scannerAudio'
 
 const PAYMENT_OPTIONS: Array<{
   method: PaymentMethod
@@ -52,61 +66,89 @@ function createIdempotencyKey(): string {
 }
 
 export function PointOfSalePage() {
-  const { categories, products, settings, completeCheckout } = useApp()
+  const { user, categories, products, settings, completeCheckout } = useApp()
   const { showToast } = useToast()
+  const isAdmin = user?.role === 'admin'
+
+  const barcodeInputRef = useRef<HTMLInputElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const discountInputRef = useRef<HTMLInputElement | null>(null)
+  const idempotencyKeyRef = useRef<string>(createIdempotencyKey())
 
   const [barcodeInput, setBarcodeInput] = useState('')
   const [lookingUpBarcode, setLookingUpBarcode] = useState(false)
+  const [scannerSound, setScannerSound] = useState(() => storageService.loadUiFlags().scannerSoundEnabled)
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
+  const [hideOutOfStock, setHideOutOfStock] = useState(false)
   const [cart, setCart] = useState<CartItem[]>([])
+  const [discountMode, setDiscountMode] = useState<DiscountMode>('AMOUNT')
   const [extraDiscount, setExtraDiscount] = useState('0')
+  const [taxSupplyType, setTaxSupplyType] = useState<TaxSupplyType>('INTRA_STATE')
   const [customerName, setCustomerName] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI')
+  const [cashReceivedInput, setCashReceivedInput] = useState('')
+  const [isDemoTransaction, setIsDemoTransaction] = useState(false)
   const [checkoutError, setCheckoutError] = useState('')
   const [isCheckingOut, setIsCheckingOut] = useState(false)
+  const [clearCartOpen, setClearCartOpen] = useState(false)
+  const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false)
   const [receiptTxn, setReceiptTxn] = useState<Transaction | null>(null)
-  const idempotencyKeyRef = useRef<string>(createIdempotencyKey())
 
   const resetIdempotencyKey = () => {
     idempotencyKeyRef.current = createIdempotencyKey()
   }
 
+  const toggleScannerSound = () => {
+    setScannerSound((prev) => {
+      const next = !prev
+      storageService.saveUiFlags({ scannerSoundEnabled: next })
+      return next
+    })
+  }
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return products.filter((p) => {
-      const matchesCategory = categoryFilter === 'all' || p.category === categoryFilter
-      const matchesSearch =
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.barcode.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q)
-      return matchesCategory && matchesSearch
-    })
-  }, [products, searchQuery, categoryFilter])
+    return products
+      .filter((p) => {
+        if (hideOutOfStock && p.stockQuantity <= 0) return false
+        const matchesCategory = categoryFilter === 'all' || p.category === categoryFilter
+        const matchesSearch =
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          p.barcode.toLowerCase().includes(q) ||
+          p.brand.toLowerCase().includes(q)
+        return matchesCategory && matchesSearch
+      })
+      .sort((a, b) => {
+        const aInStock = a.stockQuantity > 0 ? 0 : 1
+        const bInStock = b.stockQuantity > 0 ? 0 : 1
+        if (aInStock !== bInStock) return aInStock - bInStock
+        return a.name.localeCompare(b.name)
+      })
+  }, [products, searchQuery, categoryFilter, hideOutOfStock])
 
-  const addProductToCart = (product: Product) => {
+  const addProductToCart = (product: Product, fromScanner = false): boolean => {
     setCheckoutError('')
     if (product.stockQuantity <= 0) {
+      playScannerFeedback('error', scannerSound)
       showToast({
         variant: 'error',
         title: 'Out of stock',
         description: `${product.name} has 0 units available.`,
       })
-      return
+      return false
     }
 
+    let exceededStock = false
     resetIdempotencyKey()
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id)
       if (existing) {
         if (existing.quantity + 1 > product.stockQuantity) {
-          showToast({
-            variant: 'error',
-            title: 'Stock limit reached',
-            description: `Only ${product.stockQuantity} units of ${product.name} are available.`,
-          })
+          exceededStock = true
           return prev
         }
         return prev.map((item) =>
@@ -117,19 +159,51 @@ export function PointOfSalePage() {
       }
       return [...prev, { product, quantity: 1, discountPercent: 0 }]
     })
+
+    if (exceededStock) {
+      playScannerFeedback('error', scannerSound)
+      showToast({
+        variant: 'error',
+        title: 'Stock limit reached',
+        description: `Only ${product.stockQuantity} units of ${product.name} are available.`,
+      })
+      return false
+    }
+
+    if (fromScanner) {
+      playScannerFeedback('success', scannerSound)
+    }
+    return true
   }
 
   const handleBarcodeLookup = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = barcodeInput.trim()
-    if (!trimmed || lookingUpBarcode) return
+    if (!trimmed) return
 
+    // Clear input & refocus immediately so rapid keyboard-wedge scanner bursts are never lost
+    setBarcodeInput('')
+    barcodeInputRef.current?.focus()
+
+    // Instant in-memory match first for zero-latency repeated scans
+    const upper = trimmed.toUpperCase()
+    const localMatch = products.find(
+      (p) =>
+        p.isActive &&
+        (p.barcode.toUpperCase() === upper || p.sku.toUpperCase() === upper),
+    )
+    if (localMatch) {
+      addProductToCart(localMatch, true)
+      return
+    }
+
+    if (lookingUpBarcode) return
     setLookingUpBarcode(true)
     try {
       const found = await productService.getByBarcode(trimmed)
-      addProductToCart(found)
-      setBarcodeInput('')
+      addProductToCart(found, true)
     } catch (err) {
+      playScannerFeedback('error', scannerSound)
       const msg =
         err instanceof ApiClientError
           ? err.message
@@ -141,6 +215,7 @@ export function PointOfSalePage() {
       })
     } finally {
       setLookingUpBarcode(false)
+      barcodeInputRef.current?.focus()
     }
   }
 
@@ -176,60 +251,93 @@ export function PointOfSalePage() {
     )
   }
 
-  const totals = useMemo(() => {
-    const subtotal = cart.reduce(
-      (sum, item) => sum + item.product.sellingPrice * item.quantity,
-      0,
-    )
-    const itemDiscountSum = cart.reduce((sum, item) => {
-      const gross = item.product.sellingPrice * item.quantity
-      return sum + Math.round((gross * item.discountPercent) / 100)
-    }, 0)
-    const maxExtraDiscount = Math.max(0, subtotal - itemDiscountSum)
-    const trimmedExtra = extraDiscount.trim()
-    const parsedExtra = trimmedExtra === '' ? 0 : Number(trimmedExtra)
-    let discountError = ''
-    if (!Number.isFinite(parsedExtra) || parsedExtra < 0) {
-      discountError = 'Bill discount cannot be negative.'
-    } else if (parsedExtra > maxExtraDiscount) {
-      discountError = `Bill discount cannot exceed ${formatINR(maxExtraDiscount)}.`
-    }
-    const safeExtra =
-      discountError === '' ? Math.round(parsedExtra) : Math.max(0, Math.min(0, maxExtraDiscount))
-    const discountTotal = itemDiscountSum + safeExtra
-    const netBeforeTax = Math.max(0, subtotal - discountTotal)
-    const taxAmount = Math.round((netBeforeTax * settings.gstRatePercent) / 100)
-    const grandTotal = netBeforeTax + taxAmount
-    return {
-      subtotal,
-      discountTotal,
-      taxAmount,
-      grandTotal,
-      safeExtra,
-      maxExtraDiscount,
-      discountError,
-    }
-  }, [cart, extraDiscount, settings.gstRatePercent])
+  const totals = useMemo(
+    () =>
+      computePosPreviewTotals(
+        cart,
+        settings,
+        discountMode,
+        extraDiscount,
+        taxSupplyType,
+      ),
+    [cart, settings, discountMode, extraDiscount, taxSupplyType],
+  )
+
+  const cashTendered = useMemo(() => {
+    if (paymentMethod !== 'Cash' || cashReceivedInput.trim() === '') return null
+    const parsed = Number(cashReceivedInput)
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+  }, [paymentMethod, cashReceivedInput])
+
+  const cashShortfall =
+    paymentMethod === 'Cash' &&
+    cashTendered !== null &&
+    cashTendered < totals.grandTotal
+
+  const changeDue =
+    paymentMethod === 'Cash' && cashTendered !== null && cashTendered >= totals.grandTotal
+      ? Number((cashTendered - totals.grandTotal).toFixed(2))
+      : 0
 
   const hasStockConflict = cart.some((item) => {
     const live = products.find((p) => p.id === item.product.id)
     return !live || item.quantity > live.stockQuantity
   })
 
-  const handleCheckout = async () => {
+  // Safe POS keyboard shortcuts (F2/F4/F8/F9/Escape) without intercepting normal typing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault()
+        barcodeInputRef.current?.focus()
+      } else if (e.key === 'F4') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+      } else if (e.key === 'F8') {
+        e.preventDefault()
+        discountInputRef.current?.focus()
+      } else if (e.key === 'F9') {
+        if (cart.length > 0 && !hasStockConflict && !totals.discountError && !cashShortfall && !isCheckingOut) {
+          e.preventDefault()
+          setCheckoutConfirmOpen(true)
+        }
+      } else if (e.key === 'Escape') {
+        setClearCartOpen(false)
+        setCheckoutConfirmOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [cart.length, hasStockConflict, totals.discountError, cashShortfall, isCheckingOut])
+
+  const executeCheckout = async () => {
     if (isCheckingOut) return
     if (totals.discountError) {
       setCheckoutError(totals.discountError)
+      setCheckoutConfirmOpen(false)
       return
     }
+    if (cashShortfall) {
+      setCheckoutError('Cash received is less than the grand total.')
+      setCheckoutConfirmOpen(false)
+      return
+    }
+
     setCheckoutError('')
+    setCheckoutConfirmOpen(false)
     setIsCheckingOut(true)
+
     const res = await completeCheckout({
       cart,
-      extraDiscountAmount: totals.safeExtra,
+      discountMode,
+      extraDiscountAmount: Number(extraDiscount) || 0,
+      taxSupplyType,
       paymentMethod,
+      cashReceived: cashTendered,
       customerName: customerName.trim() || 'Walk-in Customer',
+      customerPhone: customerPhone.trim() || undefined,
       idempotencyKey: idempotencyKeyRef.current,
+      isDemo: isAdmin ? isDemoTransaction : false,
     })
     setIsCheckingOut(false)
 
@@ -246,6 +354,9 @@ export function PointOfSalePage() {
     setCart([])
     setExtraDiscount('0')
     setCustomerName('')
+    setCustomerPhone('')
+    setCashReceivedInput('')
+    setIsDemoTransaction(false)
     resetIdempotencyKey()
     setReceiptTxn(res.data)
     showToast({
@@ -259,25 +370,43 @@ export function PointOfSalePage() {
     <div className="space-y-6">
       <PageHeader
         title="Point of Sale Billing"
-        description="Scan barcodes, apply discounts, verify live stock, and create server-validated GST invoices."
+        description="Scan Code 128 or EAN barcodes, apply discounts, verify live stock, and generate server-validated invoices."
         actions={
-          <Badge variant="secondary">Payment Mode Recorded Only · No Gateway</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={toggleScannerSound}
+              title={scannerSound ? 'Mute scanner beep' : 'Enable scanner beep'}
+            >
+              {scannerSound ? (
+                <Volume2 className="h-3.5 w-3.5 text-[#059669]" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+              )}
+              {scannerSound ? 'Beep On' : 'Muted'}
+            </Button>
+            <Badge variant="secondary">F2 Scan · F4 Search · F8 Disc · F9 Pay</Badge>
+            <Badge variant="outline">Payment Mode Recorded Only</Badge>
+          </div>
         }
       />
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Barcode Lookup + Product Catalog */}
+        {/* Left: Barcode Scanner + Product Catalog */}
         <div className="min-w-0 space-y-4 lg:col-span-7 xl:col-span-8">
           <Card>
             <CardContent className="space-y-3 p-4">
-              {/* Barcode Scanner Form */}
+              {/* USB Keyboard-Wedge Barcode Scanner Form */}
               <form onSubmit={handleBarcodeLookup} className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
                   <Barcode className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#059669]" />
                   <Input
+                    ref={barcodeInputRef}
                     value={barcodeInput}
                     onChange={(e) => setBarcodeInput(e.target.value)}
-                    placeholder="Scan barcode or SKU (e.g., 8901425001012 / SR-TB-001) & press Enter"
+                    placeholder="Scan barcode or SKU (F2) & press Enter..."
                     aria-label="Barcode or SKU lookup"
                     className="pl-9 font-mono text-xs"
                   />
@@ -299,19 +428,20 @@ export function PointOfSalePage() {
                 </Button>
               </form>
 
-              {/* Search & Category Filters */}
+              {/* Search, Category & Out-of-Stock Toggle */}
               <div className="grid gap-2 sm:grid-cols-12">
-                <div className="relative sm:col-span-7">
+                <div className="relative sm:col-span-5">
                   <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <Input
+                    ref={searchInputRef}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search catalog by name or brand..."
+                    placeholder="Search name, SKU, brand (F4)..."
                     aria-label="Search POS products"
                     className="pl-9"
                   />
                 </div>
-                <div className="sm:col-span-5">
+                <div className="sm:col-span-4">
                   <Select value={categoryFilter} onValueChange={setCategoryFilter}>
                     <SelectTrigger aria-label="Filter POS category">
                       <SelectValue placeholder="All Categories" />
@@ -326,56 +456,53 @@ export function PointOfSalePage() {
                     </SelectContent>
                   </Select>
                 </div>
+                <div className="flex items-center justify-end gap-2 sm:col-span-3">
+                  <Switch
+                    id="hide-oos"
+                    checked={hideOutOfStock}
+                    onCheckedChange={setHideOutOfStock}
+                  />
+                  <Label htmlFor="hide-oos" className="cursor-pointer text-xs text-slate-600">
+                    In stock only
+                  </Label>
+                </div>
               </div>
             </CardContent>
           </Card>
 
           {/* Product Grid */}
           {filteredProducts.length === 0 ? (
-            <EmptyState
-              icon={ShoppingBag}
-              title="No products match your search"
-              description="Try a different keyword or switch back to All Categories."
-              action={
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setSearchQuery('')
-                    setCategoryFilter('all')
-                  }}
-                >
-                  Reset Catalog Filter
-                </Button>
-              }
-            />
+            <Card className="p-6">
+              <EmptyState
+                icon={ShoppingBag}
+                title="No matching catalog items"
+                description="Try clearing the search query or unchecking 'In stock only'."
+              />
+            </Card>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {filteredProducts.map((product) => {
                 const status = getStockStatus(product)
-                const outOfStock = product.stockQuantity <= 0
-                const inCartQty =
-                  cart.find((item) => item.product.id === product.id)?.quantity ?? 0
-
+                const disabled = product.stockQuantity <= 0
                 return (
                   <button
                     key={product.id}
                     type="button"
-                    disabled={outOfStock}
+                    disabled={disabled}
                     onClick={() => addProductToCart(product)}
-                    className="flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-4 text-left shadow-2xs transition-colors hover:border-[#059669] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60"
+                    className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-[#059669] hover:bg-emerald-50/20 disabled:cursor-not-allowed disabled:opacity-55"
                   >
-                    <div>
+                    <div className="space-y-1.5">
                       <div className="flex items-start justify-between gap-2">
-                        <span className="font-mono text-[11px] text-slate-400">
-                          {product.sku}
-                        </span>
+                        <span className="font-mono text-[11px] text-slate-400">{product.sku}</span>
                         <StockStatusBadge status={status} />
                       </div>
-                      <p className="mt-2 line-clamp-2 text-sm font-semibold text-slate-900">
+                      <p className="line-clamp-2 text-sm font-semibold text-slate-900 group-hover:text-[#059669]">
                         {product.name}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {product.brand} · {product.colour} · {product.size}
+                      <p className="text-xs text-slate-500">
+                        {product.brand} · {product.colour}
+                        {settings.isGstRegistered && ` · ${product.taxRate ?? 0}% GST`}
                       </p>
                     </div>
 
@@ -383,12 +510,8 @@ export function PointOfSalePage() {
                       <span className="tabular-nums text-sm font-bold text-slate-900">
                         {formatINR(product.sellingPrice)}
                       </span>
-                      <span className="tabular-nums text-xs text-slate-500">
-                        {outOfStock
-                          ? 'Unavailable'
-                          : inCartQty > 0
-                            ? `${inCartQty} in cart · ${product.stockQuantity} left`
-                            : `${product.stockQuantity} in stock`}
+                      <span className="tabular-nums text-[11px] font-medium text-slate-500">
+                        {product.stockQuantity} in stock
                       </span>
                     </div>
                   </button>
@@ -398,65 +521,60 @@ export function PointOfSalePage() {
           )}
         </div>
 
-        {/* Right: Shopping Cart & Checkout */}
-        <div className="min-w-0 lg:col-span-5 xl:col-span-4">
-          <Card className="lg:sticky lg:top-20">
-            <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100 pb-3">
-              <CardTitle className="tabular-nums flex items-center gap-2">
-                <ShoppingBag className="h-4 w-4 text-[#059669]" />
-                Current Bill ({cart.reduce((s, c) => s + c.quantity, 0)} items)
-              </CardTitle>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCart([])
-                    setCheckoutError('')
-                    resetIdempotencyKey()
-                  }}
-                  className="text-xs font-medium text-red-600 hover:underline"
-                >
-                  Clear Cart
-                </button>
-              )}
+        {/* Right: Active Cart & Checkout Panel */}
+        <div className="lg:col-span-5 xl:col-span-4">
+          <Card className="sticky top-20">
+            <CardHeader className="border-b border-slate-100 pb-3">
+              <div className="flex items-center justify-between">
+                <CardTitle>
+                  Current Bill ({cart.reduce((sum, i) => sum + i.quantity, 0)} items)
+                </CardTitle>
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setClearCartOpen(true)}
+                    className="text-xs font-medium text-red-600 hover:underline"
+                  >
+                    Clear Cart
+                  </button>
+                )}
+              </div>
             </CardHeader>
 
-            <CardContent className="space-y-4 pt-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="pos-customer">Customer Name (Optional)</Label>
-                <Input
-                  id="pos-customer"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Walk-in Customer"
-                />
-              </div>
+            <CardContent className="space-y-4 p-4">
+              {checkoutError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+                >
+                  {checkoutError}
+                </div>
+              )}
 
               {cart.length === 0 ? (
-                <div className="rounded-md border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center text-xs text-slate-500">
-                  Scan a barcode or select an in-stock product to start building the invoice.
+                <div className="py-10 text-center text-xs text-slate-500">
+                  Scan a barcode (`F2`) or click a product card to start billing.
                 </div>
               ) : (
                 <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
                   {cart.map((item) => {
-                    const liveStock =
-                      products.find((p) => p.id === item.product.id)?.stockQuantity ?? 0
-                    const lineGross = item.product.sellingPrice * item.quantity
-                    const lineDiscount = Math.round((lineGross * item.discountPercent) / 100)
-                    const lineNet = lineGross - lineDiscount
-
+                    const liveProd = products.find((p) => p.id === item.product.id)
+                    const maxStock = liveProd?.stockQuantity ?? item.product.stockQuantity
+                    const gross = item.product.sellingPrice * item.quantity
+                    const disc = Math.round((gross * item.discountPercent) / 100)
                     return (
                       <div
                         key={item.product.id}
-                        className="rounded-md border border-slate-200 bg-slate-50/60 p-3"
+                        className="rounded-md border border-slate-200 bg-slate-50/70 p-2.5 text-xs"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-slate-900">
+                            <p className="truncate font-semibold text-slate-900">
                               {item.product.name}
                             </p>
                             <p className="tabular-nums text-[11px] text-slate-500">
-                              {formatINR(item.product.sellingPrice)} each · Stock: {liveStock}
+                              {formatINR(item.product.sellingPrice)} × {item.quantity} ={' '}
+                              <strong className="text-slate-800">{formatINR(gross - disc)}</strong>
                             </p>
                           </div>
                           <button
@@ -469,11 +587,11 @@ export function PointOfSalePage() {
                           </button>
                         </div>
 
-                        <div className="mt-2.5 flex items-center justify-between gap-2">
-                          <div className="inline-flex items-center rounded-md border border-slate-200 bg-white">
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <div className="inline-flex items-center rounded border border-slate-200 bg-white">
                             <button
                               type="button"
-                              aria-label="Decrease quantity"
+                              aria-label={`Decrease quantity of ${item.product.name}`}
                               onClick={() =>
                                 updateCartQuantity(item.product.id, item.quantity - 1)
                               }
@@ -481,12 +599,12 @@ export function PointOfSalePage() {
                             >
                               <Minus className="h-3 w-3" />
                             </button>
-                            <span className="tabular-nums min-w-7 text-center text-xs font-semibold text-slate-900">
+                            <span className="tabular-nums px-2.5 text-xs font-semibold text-slate-900">
                               {item.quantity}
                             </span>
                             <button
                               type="button"
-                              aria-label="Increase quantity"
+                              aria-label={`Increase quantity of ${item.product.name}`}
                               onClick={() =>
                                 updateCartQuantity(item.product.id, item.quantity + 1)
                               }
@@ -497,143 +615,255 @@ export function PointOfSalePage() {
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            <label
+                            <Label
                               htmlFor={`disc-${item.product.id}`}
                               className="text-[11px] text-slate-500"
                             >
                               Disc %
-                            </label>
-                            <input
+                            </Label>
+                            <Input
                               id={`disc-${item.product.id}`}
                               type="number"
                               min={0}
                               max={50}
                               value={item.discountPercent}
                               onChange={(e) =>
-                                updateItemDiscount(
-                                  item.product.id,
-                                  Number.parseInt(e.target.value, 10),
-                                )
+                                updateItemDiscount(item.product.id, Number(e.target.value))
                               }
-                              className="tabular-nums h-7 w-14 rounded border border-slate-200 bg-white px-1.5 text-right text-xs"
+                              className="h-7 w-14 px-1.5 text-center text-xs tabular-nums"
                             />
                           </div>
-
-                          <span className="tabular-nums text-xs font-bold text-slate-900">
-                            {formatINR(lineNet)}
-                          </span>
                         </div>
+
+                        {item.quantity > maxStock && (
+                          <p className="mt-1.5 text-[11px] font-medium text-red-600">
+                            Exceeds live stock ({maxStock} left)
+                          </p>
+                        )}
                       </div>
                     )
                   })}
                 </div>
               )}
 
-              {/* Extra Discount */}
-              <div className="space-y-1 border-t border-slate-100 pt-3">
-                <div className="flex items-center justify-between gap-3">
-                  <Label htmlFor="pos-extra-discount">Bill Discount (₹)</Label>
+              {/* Customer, Discount & Tax Supply Controls */}
+              <div className="space-y-3 border-t border-slate-100 pt-3">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="pos-customer">Customer Name</Label>
+                    <Input
+                      id="pos-customer"
+                      placeholder="Walk-in Customer"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="pos-phone">Customer Phone (Optional)</Label>
+                    <Input
+                      id="pos-phone"
+                      placeholder="10-digit phone"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="pos-extra-discount">Bill Discount (F8)</Label>
+                    <div className="inline-flex rounded border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetIdempotencyKey()
+                          setDiscountMode('AMOUNT')
+                          setExtraDiscount('0')
+                        }}
+                        className={`rounded px-2 py-0.5 font-medium ${discountMode === 'AMOUNT' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}`}
+                      >
+                        ₹ Fixed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetIdempotencyKey()
+                          setDiscountMode('PERCENT')
+                          setExtraDiscount('0')
+                        }}
+                        className={`rounded px-2 py-0.5 font-medium ${discountMode === 'PERCENT' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}`}
+                      >
+                        % Pct
+                      </button>
+                    </div>
+                  </div>
                   <Input
+                    ref={discountInputRef}
                     id="pos-extra-discount"
                     type="number"
                     min={0}
-                    max={totals.maxExtraDiscount}
+                    max={totals.maxExtraAllowed}
+                    step="0.01"
                     value={extraDiscount}
                     onChange={(e) => {
-                      setExtraDiscount(e.target.value)
-                      setCheckoutError('')
                       resetIdempotencyKey()
+                      setExtraDiscount(e.target.value)
                     }}
-                    className="tabular-nums h-8 w-28 text-right"
+                    className="tabular-nums"
                   />
+                  {totals.discountError && (
+                    <p className="text-xs font-medium text-red-600">{totals.discountError}</p>
+                  )}
                 </div>
-                {totals.discountError && (
-                  <p role="alert" className="text-right text-[11px] font-medium text-red-600">
-                    {totals.discountError}
-                  </p>
+
+                {settings.isGstRegistered && (
+                  <div className="space-y-1">
+                    <Label htmlFor="pos-tax-supply">GST Supply Type</Label>
+                    <Select
+                      value={taxSupplyType}
+                      onValueChange={(v) => setTaxSupplyType(v as TaxSupplyType)}
+                    >
+                      <SelectTrigger id="pos-tax-supply">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="INTRA_STATE">Intra-State (CGST + SGST)</SelectItem>
+                        <SelectItem value="INTER_STATE">Inter-State (IGST)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label>Recorded Payment Mode</Label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {PAYMENT_OPTIONS.map((opt) => {
+                      const Icon = opt.icon
+                      const active = paymentMethod === opt.method
+                      return (
+                        <button
+                          key={opt.method}
+                          type="button"
+                          onClick={() => {
+                            resetIdempotencyKey()
+                            setPaymentMethod(opt.method)
+                          }}
+                          className={`flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-[#059669] bg-emerald-50 text-[#059669]'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" />
+                          <span>{opt.method}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {paymentMethod === 'Cash' && (
+                  <div className="grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-2.5 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="pos-cash-received">Cash Received (₹)</Label>
+                      <Input
+                        id="pos-cash-received"
+                        type="number"
+                        step="0.01"
+                        placeholder={String(totals.grandTotal)}
+                        value={cashReceivedInput}
+                        onChange={(e) => setCashReceivedInput(e.target.value)}
+                        className="tabular-nums bg-white"
+                      />
+                    </div>
+                    <div className="flex flex-col justify-end text-right">
+                      <span className="text-[11px] text-slate-500">Change to Return</span>
+                      <span
+                        className={`tabular-nums text-sm font-bold ${cashShortfall ? 'text-red-600' : 'text-[#059669]'}`}
+                      >
+                        {cashShortfall ? 'Insufficient Cash' : formatINR(changeDue)}
+                      </span>
+                    </div>
+                  </div>
                 )}
               </div>
 
-              {/* Payment Method */}
-              <div className="space-y-1.5">
-                <Label>Recorded Payment Method</Label>
-                <div className="grid grid-cols-3 gap-2">
-                  {PAYMENT_OPTIONS.map(({ method, label, icon: Icon }) => (
-                    <button
-                      key={method}
-                      type="button"
-                      onClick={() => setPaymentMethod(method)}
-                      className={
-                        paymentMethod === method
-                          ? 'flex flex-col items-center gap-1 rounded-md border border-[#059669] bg-emerald-50 p-2.5 text-xs font-semibold text-[#059669]'
-                          : 'flex flex-col items-center gap-1 rounded-md border border-slate-200 bg-white p-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50'
-                      }
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span>{method}</span>
-                      <span className="sr-only">{label}</span>
-                    </button>
-                  ))}
+              {/* Admin Verification / Test Transaction Toggle */}
+              {isAdmin && (
+                <div className="flex items-center justify-between rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
+                  <Label htmlFor="pos-test-demo-bill" className="cursor-pointer font-medium text-amber-900">
+                    Mark as verification / test bill (excl. from business reporting)
+                  </Label>
+                  <Switch
+                    id="pos-test-demo-bill"
+                    checked={isDemoTransaction}
+                    onCheckedChange={setIsDemoTransaction}
+                  />
                 </div>
-              </div>
+              )}
 
               {/* Totals Summary */}
-              <div className="tabular-nums space-y-1.5 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="space-y-1.5 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
                 <div className="flex justify-between text-slate-600">
-                  <span>Estimated Subtotal</span>
-                  <span>{formatINR(totals.subtotal)}</span>
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{formatINR(totals.subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-700">
-                  <span>Estimated Discount</span>
-                  <span>-{formatINR(totals.discountTotal)}</span>
+                  <span>Discounts</span>
+                  <span className="tabular-nums">-{formatINR(totals.discountTotal)}</span>
                 </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Estimated GST ({settings.gstRatePercent}%)</span>
-                  <span>{formatINR(totals.taxAmount)}</span>
-                </div>
-                <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
-                  <span>Estimated Total</span>
-                  <span>{formatINR(totals.grandTotal)}</span>
+                {settings.isGstRegistered ? (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Taxable Revenue</span>
+                      <span className="tabular-nums">{formatINR(totals.taxableAmount)}</span>
+                    </div>
+                    {taxSupplyType === 'INTER_STATE' ? (
+                      <div className="flex justify-between text-slate-600">
+                        <span>IGST</span>
+                        <span className="tabular-nums">{formatINR(totals.igstAmount)}</span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between text-slate-600">
+                        <span>CGST + SGST</span>
+                        <span className="tabular-nums">
+                          {formatINR(totals.cgstAmount)} + {formatINR(totals.sgstAmount)}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex justify-between text-slate-500">
+                    <span>Tax (Store GST Unregistered)</span>
+                    <span className="tabular-nums">{formatINR(0)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold text-slate-900">
+                  <span>Grand Total</span>
+                  <span className="tabular-nums">{formatINR(totals.grandTotal)}</span>
                 </div>
               </div>
-
-              {hasStockConflict && (
-                <p
-                  role="alert"
-                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
-                >
-                  One or more cart items exceed currently available stock. Adjust quantities to proceed.
-                </p>
-              )}
-
-              {checkoutError && (
-                <p
-                  role="alert"
-                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
-                >
-                  {checkoutError}
-                </p>
-              )}
 
               <Button
                 type="button"
-                className="tabular-nums w-full"
+                className="w-full"
                 size="lg"
                 disabled={
-                  isCheckingOut ||
                   cart.length === 0 ||
                   hasStockConflict ||
-                  Boolean(totals.discountError)
+                  Boolean(totals.discountError) ||
+                  cashShortfall ||
+                  isCheckingOut
                 }
-                onClick={() => void handleCheckout()}
+                onClick={() => setCheckoutConfirmOpen(true)}
               >
                 {isCheckingOut ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Recording Sale...
+                    Processing Checkout...
                   </>
                 ) : (
-                  `Complete Checkout (${formatINR(totals.grandTotal)})`
+                  `Complete Checkout (F9) · ${formatINR(totals.grandTotal)}`
                 )}
               </Button>
             </CardContent>
@@ -641,7 +871,32 @@ export function PointOfSalePage() {
         </div>
       </div>
 
-      <PrintableReceiptModal
+      <ConfirmDialog
+        open={clearCartOpen}
+        onOpenChange={setClearCartOpen}
+        title="Clear Current Cart?"
+        description="Remove all scanned items and reset bill discounts from the active POS bill?"
+        confirmLabel="Clear Cart"
+        onConfirm={() => {
+          setCart([])
+          setExtraDiscount('0')
+          setCashReceivedInput('')
+          resetIdempotencyKey()
+          setClearCartOpen(false)
+        }}
+      />
+
+      <ConfirmDialog
+        open={checkoutConfirmOpen}
+        onOpenChange={setCheckoutConfirmOpen}
+        title="Confirm & Record Checkout?"
+        description={`Confirm ${settings.isGstRegistered ? 'Tax Invoice' : 'Ordinary Retail Bill'} for ${formatINR(totals.grandTotal)} (${paymentMethod})? Stock will be deducted atomically in PostgreSQL.`}
+        confirmLabel={`Confirm ${formatINR(totals.grandTotal)}`}
+        variant="default"
+        onConfirm={() => void executeCheckout()}
+      />
+
+      <InvoicePrintModal
         open={Boolean(receiptTxn)}
         onOpenChange={(open) => {
           if (!open) setReceiptTxn(null)

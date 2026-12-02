@@ -1,40 +1,68 @@
 import type { StoreSettings } from '@/types'
 
-const UI_PREFS_STORAGE_KEY = 'smartretail_ai_ui_prefs_v1'
-
-export const DEFAULT_STORE_SETTINGS: StoreSettings = {
-  storeName: 'Shree Ganesh Emporium & Bags',
-  ownerName: 'Rajesh Sharma',
-  gstin: '27AABCS1429B1Z5',
-  address: 'Shop 14, Linking Road Market, Bandra West',
-  city: 'Mumbai, Maharashtra 400050',
-  phone: '+91 98204 51290',
-  email: 'contact@shreeganeshemporium.in',
-  defaultReorderThreshold: 8,
-  gstRatePercent: 12,
-}
+const UI_PREFS_STORAGE_KEY = 'smartretail_ai_ui_flags_v2'
 
 /**
- * Persists non-sensitive UI & receipt display preferences only.
- * Products, sales, inventory, and auth sessions are stored exclusively on the backend.
+ * Neutral default store settings before backend hydration.
+ * Store settings are persisted in PostgreSQL (`store_settings`), never in localStorage.
+ * Unverified store contact details, GSTIN, and return policy remain intentionally blank.
  */
+export const DEFAULT_STORE_SETTINGS: StoreSettings = {
+  storeName: 'Janta Creation',
+  ownerName: '',
+  logoDataUrl: null,
+  address: '',
+  cityStatePin: '',
+  phone: '',
+  email: '',
+  isGstRegistered: false,
+  gstin: null,
+  storeStateCode: '',
+  invoicePrefix: 'JC',
+  currencyCode: 'INR',
+  currencySymbol: '₹',
+  taxPricingMode: 'EXCLUSIVE',
+  defaultTaxRate: 0,
+  defaultPrinterFormat: '80MM',
+  defaultReorderThreshold: 5,
+  invoiceFooter: '',
+  returnPolicy: '',
+}
+
+export interface UiFlags {
+  scannerSoundEnabled: boolean
+}
+
+const DEFAULT_UI_FLAGS: UiFlags = {
+  scannerSoundEnabled: true,
+}
+
 export const storageService = {
-  loadStorePreferences(): StoreSettings {
+  loadUiFlags(): UiFlags {
     try {
       const raw = window.localStorage.getItem(UI_PREFS_STORAGE_KEY)
-      if (!raw) return DEFAULT_STORE_SETTINGS
-      const parsed = JSON.parse(raw) as Partial<StoreSettings>
-      return { ...DEFAULT_STORE_SETTINGS, ...parsed }
+      if (!raw) return DEFAULT_UI_FLAGS
+      const parsed = JSON.parse(raw) as Partial<UiFlags>
+      return { ...DEFAULT_UI_FLAGS, ...parsed }
     } catch {
-      return DEFAULT_STORE_SETTINGS
+      return DEFAULT_UI_FLAGS
     }
   },
 
-  saveStorePreferences(settings: StoreSettings): void {
+  saveUiFlags(flags: UiFlags): void {
     try {
-      window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(settings))
+      window.localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(flags))
     } catch {
       // Ignore storage quota errors
     }
+  },
+
+  // Backward-compatible non-business accessor returning neutral defaults if called in tests
+  loadStorePreferences(): StoreSettings {
+    return DEFAULT_STORE_SETTINGS
+  },
+
+  saveStorePreferences(_settings: StoreSettings): void {
+    // Store settings are now saved exclusively to PostgreSQL via storeSettingsService
   },
 }

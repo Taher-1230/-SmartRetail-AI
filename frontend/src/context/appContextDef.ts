@@ -8,6 +8,7 @@ import type {
   ProductInput,
   ProductUpdateInput,
   StoreSettings,
+  StoreSettingsUpdate,
   Transaction,
   User,
 } from '@/types'
@@ -44,6 +45,7 @@ export interface AppContextValue {
     reason: string,
   ) => Promise<ActionResult<InventoryAdjustment>>
   completeCheckout: (input: CheckoutInput) => Promise<ActionResult<Transaction>>
+  saveStoreSettings: (input: StoreSettingsUpdate) => Promise<ActionResult<StoreSettings>>
   updateSettings: (next: StoreSettings) => void
 }
 

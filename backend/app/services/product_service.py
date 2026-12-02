@@ -7,22 +7,28 @@ from sqlalchemy.orm import Session, joinedload
 from app.models.category import Category
 from app.models.product import Product
 from app.schemas.product import ProductCreateRequest, ProductRead, ProductUpdateRequest
+from app.services import counter_service, store_setting_service
 from app.utils.errors import ApiError
 
 
-def to_product_read(product: Product) -> ProductRead:
+def to_product_read(product: Product, *, include_cost: bool = True) -> ProductRead:
     category_name = product.category.name if product.category is not None else ""
     return ProductRead(
         id=product.id,
         name=product.name,
         sku=product.sku,
         barcode=product.barcode,
+        barcode_source=product.barcode_source,  # type: ignore[arg-type]
         category_id=product.category_id,
         category=category_name,
         brand=product.brand,
         colour=product.colour,
         size=product.size,
-        purchase_price=product.purchase_price,
+        hsn_code=product.hsn_code,
+        tax_rate=product.tax_rate,
+        tax_mode_override=product.tax_mode_override,  # type: ignore[arg-type]
+        image_url=product.image_url,
+        purchase_price=product.purchase_price if include_cost else None,
         selling_price=product.selling_price,
         stock_quantity=product.stock_quantity,
         reorder_threshold=product.reorder_threshold,
@@ -41,6 +47,7 @@ def list_products(
     category_name: str | None = None,
     stock_status: str | None = None,
     include_inactive: bool = False,
+    include_cost: bool = True,
 ) -> list[ProductRead]:
     stmt = select(Product).options(joinedload(Product.category)).join(Category)
 
@@ -55,6 +62,7 @@ def list_products(
                 Product.sku.ilike(pattern),
                 Product.barcode.ilike(pattern),
                 Product.brand.ilike(pattern),
+                Product.hsn_code.ilike(pattern),
             )
         )
 
@@ -72,7 +80,7 @@ def list_products(
 
     stmt = stmt.order_by(Product.created_at.desc(), Product.name.asc())
     products = db.scalars(stmt).unique().all()
-    return [to_product_read(p) for p in products]
+    return [to_product_read(p, include_cost=include_cost) for p in products]
 
 
 def get_product_or_404(db: Session, product_id: uuid.UUID) -> Product:
@@ -90,13 +98,23 @@ def get_product_by_barcode_or_404(db: Session, code: str) -> Product:
         .options(joinedload(Product.category))
         .where(
             Product.is_active.is_(True),
-            or_(Product.barcode == cleaned, func.lower(Product.sku) == cleaned.lower()),
+            or_(
+                func.upper(Product.barcode) == cleaned.upper(),
+                func.lower(Product.sku) == cleaned.lower(),
+            ),
         )
     )
     product = db.scalar(stmt)
     if product is None:
         raise ApiError(404, f'No active product matched "{cleaned}".', "PRODUCT_NOT_FOUND")
     return product
+
+
+def generate_unique_internal_barcode(db: Session) -> str:
+    store = store_setting_service.get_or_create_store_setting(db)
+    barcode = counter_service.next_internal_barcode(db, store.invoice_prefix)
+    db.commit()
+    return barcode
 
 
 def _ensure_unique_sku_and_barcode(
@@ -117,7 +135,7 @@ def _ensure_unique_sku_and_barcode(
             [{"field": "sku", "message": f'SKU "{sku}" already exists.'}],
         )
 
-    barcode_stmt = select(Product.id).where(Product.barcode == barcode)
+    barcode_stmt = select(Product.id).where(func.upper(Product.barcode) == barcode.upper())
     if exclude_product_id is not None:
         barcode_stmt = barcode_stmt.where(Product.id != exclude_product_id)
     if db.scalar(barcode_stmt) is not None:
@@ -140,10 +158,15 @@ def create_product(db: Session, payload: ProductCreateRequest) -> ProductRead:
         name=payload.name,
         sku=payload.sku,
         barcode=payload.barcode,
+        barcode_source=payload.barcode_source,
         category_id=payload.category_id,
         brand=payload.brand,
         colour=payload.colour,
         size=payload.size,
+        hsn_code=payload.hsn_code,
+        tax_rate=payload.tax_rate,
+        tax_mode_override=payload.tax_mode_override,
+        image_url=payload.image_url,
         purchase_price=payload.purchase_price,
         selling_price=payload.selling_price,
         stock_quantity=payload.stock_quantity,
@@ -173,11 +196,18 @@ def update_product(
     product = get_product_or_404(db, product_id)
     updates = payload.model_dump(exclude_unset=True)
 
-    sensitive_fields = {"purchase_price", "selling_price", "is_active"}
+    sensitive_fields = {
+        "purchase_price",
+        "selling_price",
+        "is_active",
+        "tax_rate",
+        "tax_mode_override",
+        "hsn_code",
+    }
     if not is_admin and any(field in updates for field in sensitive_fields):
         raise ApiError(
             403,
-            "Only admins can modify product pricing or activation status.",
+            "Only admins can modify product pricing, tax configuration, or activation status.",
             "FORBIDDEN",
         )
 
@@ -222,7 +252,7 @@ def update_product(
         raise ApiError(409, "Product update violated uniqueness or pricing constraints.", "CONFLICT") from exc
 
     refreshed = get_product_or_404(db, product.id)
-    return to_product_read(refreshed)
+    return to_product_read(refreshed, include_cost=is_admin)
 
 
 def deactivate_product(db: Session, product_id: uuid.UUID) -> ProductRead:
@@ -230,4 +260,4 @@ def deactivate_product(db: Session, product_id: uuid.UUID) -> ProductRead:
     product.is_active = False
     db.commit()
     refreshed = get_product_or_404(db, product.id)
-    return to_product_read(refreshed)
+    return to_product_read(refreshed, include_cost=True)

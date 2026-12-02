@@ -27,24 +27,29 @@ export interface TopSellingProduct {
 }
 
 export const analyticsService = {
-  async getSummary(range: DateRangePreset): Promise<DashboardMetrics> {
-    return apiClient.get<DashboardMetrics>(`/api/dashboard/summary?range=${range}`)
+  async getSummary(range: DateRangePreset, excludeDemo = false): Promise<DashboardMetrics> {
+    const q = excludeDemo ? '&excludeDemo=true' : ''
+    return apiClient.get<DashboardMetrics>(`/api/dashboard/summary?range=${range}${q}`)
   },
 
-  async getRevenueTrend(range: DateRangePreset): Promise<RevenueTrendPoint[]> {
-    return apiClient.get<RevenueTrendPoint[]>(`/api/dashboard/revenue?range=${range}`)
+  async getRevenueTrend(range: DateRangePreset, excludeDemo = false): Promise<RevenueTrendPoint[]> {
+    const q = excludeDemo ? '&excludeDemo=true' : ''
+    return apiClient.get<RevenueTrendPoint[]>(`/api/dashboard/revenue?range=${range}${q}`)
   },
 
-  async getSalesByCategory(range: DateRangePreset): Promise<CategorySalesPoint[]> {
-    return apiClient.get<CategorySalesPoint[]>(`/api/dashboard/categories?range=${range}`)
+  async getSalesByCategory(range: DateRangePreset, excludeDemo = false): Promise<CategorySalesPoint[]> {
+    const q = excludeDemo ? '&excludeDemo=true' : ''
+    return apiClient.get<CategorySalesPoint[]>(`/api/dashboard/categories?range=${range}${q}`)
   },
 
   async getTopSellingProducts(
     range: DateRangePreset,
     limit = 5,
+    excludeDemo = false,
   ): Promise<TopSellingProduct[]> {
+    const q = excludeDemo ? '&excludeDemo=true' : ''
     return apiClient.get<TopSellingProduct[]>(
-      `/api/dashboard/top-products?range=${range}&limit=${limit}`,
+      `/api/dashboard/top-products?range=${range}&limit=${limit}${q}`,
     )
   },
 }

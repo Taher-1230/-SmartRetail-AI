@@ -37,7 +37,7 @@ def upgrade() -> None:
         return
 
     for table in TABLES:
-        op.execute(sa.text(f'ALTER TABLE public."{table}" ENABLE ROW LEVEL SECURITY'))
+        op.execute(sa.text(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY'))
 
     for role in SUPABASE_API_ROLES:
         role_exists = bind.execute(
@@ -46,7 +46,7 @@ def upgrade() -> None:
         ).scalar()
         if role_exists:
             for table in TABLES:
-                op.execute(sa.text(f'REVOKE ALL ON TABLE public."{table}" FROM "{role}"'))
+                op.execute(sa.text(f'REVOKE ALL ON TABLE "{table}" FROM "{role}"'))
 
 
 def downgrade() -> None:
@@ -62,8 +62,8 @@ def downgrade() -> None:
         if role_exists:
             for table in TABLES:
                 op.execute(
-                    sa.text(f'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."{table}" TO "{role}"')
+                    sa.text(f'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "{table}" TO "{role}"')
                 )
 
     for table in TABLES:
-        op.execute(sa.text(f'ALTER TABLE public."{table}" DISABLE ROW LEVEL SECURITY'))
+        op.execute(sa.text(f'ALTER TABLE "{table}" DISABLE ROW LEVEL SECURITY'))

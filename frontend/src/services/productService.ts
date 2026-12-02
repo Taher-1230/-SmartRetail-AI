@@ -1,5 +1,5 @@
 import { apiClient } from '@/services/apiClient'
-import type { Product, ProductInput, ProductUpdateInput } from '@/types'
+import type { BarcodeSource, Product, ProductInput, ProductUpdateInput } from '@/types'
 
 export interface ProductListResponse {
   items: Product[]
@@ -11,6 +11,11 @@ export interface ProductFilters {
   category?: string
   stockStatus?: string
   includeInactive?: boolean
+}
+
+export interface GeneratedBarcodeResponse {
+  barcode: string
+  barcodeSource: BarcodeSource
 }
 
 export const productService = {
@@ -32,6 +37,10 @@ export const productService = {
   async getByBarcode(barcode: string): Promise<Product> {
     const encoded = encodeURIComponent(barcode.trim())
     return apiClient.get<Product>(`/api/products/barcode/${encoded}`)
+  },
+
+  async generateInternalBarcode(): Promise<GeneratedBarcodeResponse> {
+    return apiClient.post<GeneratedBarcodeResponse>('/api/products/generate-barcode')
   },
 
   async createProduct(input: ProductInput): Promise<Product> {

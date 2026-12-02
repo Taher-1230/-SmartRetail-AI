@@ -18,7 +18,7 @@ from app.services.product_service import to_product_read
 from app.utils.errors import ApiError
 
 
-def get_inventory_overview(db: Session) -> InventoryOverviewResponse:
+def get_inventory_overview(db: Session, *, include_cost: bool = True) -> InventoryOverviewResponse:
     stmt = (
         select(Product)
         .options(joinedload(Product.category))
@@ -45,12 +45,12 @@ def get_inventory_overview(db: Session) -> InventoryOverviewResponse:
             low_stock_count += 1
         else:
             healthy_stock_count += 1
-        items.append(to_product_read(prod))
+        items.append(to_product_read(prod, include_cost=include_cost))
 
     return InventoryOverviewResponse(
         summary=InventorySummaryRead(
             total_units=total_units,
-            cost_value=cost_value,
+            cost_value=cost_value if include_cost else None,
             retail_value=retail_value,
             low_stock_count=low_stock_count,
             out_of_stock_count=out_of_stock_count,
@@ -60,7 +60,7 @@ def get_inventory_overview(db: Session) -> InventoryOverviewResponse:
     )
 
 
-def get_low_stock_products(db: Session) -> list[ProductRead]:
+def get_low_stock_products(db: Session, *, include_cost: bool = True) -> list[ProductRead]:
     stmt = (
         select(Product)
         .options(joinedload(Product.category))
@@ -71,7 +71,7 @@ def get_low_stock_products(db: Session) -> list[ProductRead]:
         .order_by(Product.stock_quantity.asc(), Product.name.asc())
     )
     products = db.scalars(stmt).unique().all()
-    return [to_product_read(p) for p in products]
+    return [to_product_read(p, include_cost=include_cost) for p in products]
 
 
 def to_movement_read(movement: StockMovement) -> StockMovementRead:
@@ -83,25 +83,40 @@ def to_movement_read(movement: StockMovement) -> StockMovementRead:
         actor_id=movement.actor_id,
         adjusted_by=movement.actor.name if movement.actor else "",
         sale_id=movement.sale_id,
+        purchase_id=movement.purchase_id,
+        return_id=movement.return_id,
         movement_type=movement.movement_type,
         previous_quantity=movement.previous_quantity,
         quantity_change=movement.quantity_change,
         new_quantity=movement.new_quantity,
+        unit_cost_snapshot=movement.unit_cost_snapshot,
         reason=movement.reason,
         is_demo=movement.is_demo,
         created_at=movement.created_at,
     )
 
 
-def list_movements(db: Session, limit: int = 100) -> list[StockMovementRead]:
+def list_movements(
+    db: Session,
+    limit: int = 100,
+    *,
+    include_cost: bool = True,
+    movement_type: str | None = None,
+) -> list[StockMovementRead]:
     stmt = (
         select(StockMovement)
         .options(joinedload(StockMovement.product), joinedload(StockMovement.actor))
         .order_by(StockMovement.created_at.desc())
         .limit(limit)
     )
+    if movement_type and movement_type != "all":
+        stmt = stmt.where(StockMovement.movement_type == movement_type)
     rows = db.scalars(stmt).unique().all()
-    return [to_movement_read(row) for row in rows]
+    items = [to_movement_read(row) for row in rows]
+    if not include_cost:
+        for item in items:
+            item.unit_cost_snapshot = None
+    return items
 
 
 def adjust_stock(
@@ -109,7 +124,12 @@ def adjust_stock(
     payload: InventoryAdjustRequest,
     actor: User,
 ) -> InventoryAdjustResponse:
-    stmt = select(Product).options(selectinload(Product.category)).where(Product.id == payload.product_id)
+    stmt = (
+        select(Product)
+        .options(selectinload(Product.category))
+        .where(Product.id == payload.product_id)
+        .execution_options(populate_existing=True)
+    )
     if db.get_bind().dialect.name == "postgresql":
         stmt = stmt.with_for_update(of=Product)
 
@@ -149,5 +169,5 @@ def adjust_stock(
     movement.actor = actor
     return InventoryAdjustResponse(
         adjustment=to_movement_read(movement),
-        product=to_product_read(product),
+        product=to_product_read(product, include_cost=actor.role == "admin"),
     )

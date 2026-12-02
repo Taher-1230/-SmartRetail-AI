@@ -24,6 +24,10 @@
 }
 
 @media print {
+  @page {
+    margin: 6mm;
+  }
+
   .no-print {
     display: none !important;
   }
@@ -34,5 +38,11 @@
 
   body {
     background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .break-inside-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
