@@ -1,0 +1,50 @@
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.dependencies.auth import get_current_user
+from app.models.user import User
+from app.schemas.inventory import (
+    InventoryAdjustRequest,
+    InventoryAdjustResponse,
+    InventoryOverviewResponse,
+    StockMovementRead,
+)
+from app.schemas.product import ProductRead
+from app.services import inventory_service
+
+router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
+
+
+@router.get("", response_model=InventoryOverviewResponse)
+def get_inventory(
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> InventoryOverviewResponse:
+    return inventory_service.get_inventory_overview(db)
+
+
+@router.get("/low-stock", response_model=list[ProductRead])
+def get_low_stock(
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ProductRead]:
+    return inventory_service.get_low_stock_products(db)
+
+
+@router.post("/adjust", response_model=InventoryAdjustResponse, status_code=status.HTTP_201_CREATED)
+def adjust_inventory(
+    payload: InventoryAdjustRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> InventoryAdjustResponse:
+    return inventory_service.adjust_stock(db, payload, current_user)
+
+
+@router.get("/movements", response_model=list[StockMovementRead])
+def get_movements(
+    limit: int = Query(default=100, ge=1, le=500),
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[StockMovementRead]:
+    return inventory_service.list_movements(db, limit=limit)

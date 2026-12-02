@@ -1,13 +1,15 @@
 import { createContext } from 'react'
 import type { CheckoutInput } from '@/services/transactionService'
 import type {
-  AppDataState,
-  DemoUser,
+  CategoryRecord,
+  InventoryAdjustment,
+  InventorySummary,
   Product,
   ProductInput,
-  StockAdjustment,
+  ProductUpdateInput,
   StoreSettings,
   Transaction,
+  User,
 } from '@/types'
 
 export interface ActionResult<T = undefined> {
@@ -17,28 +19,32 @@ export interface ActionResult<T = undefined> {
 }
 
 export interface AppContextValue {
-  user: DemoUser | null
+  user: User | null
+  isBootstrapping: boolean
+  isLoadingData: boolean
+  dataError: string | null
+  categories: CategoryRecord[]
   products: Product[]
   transactions: Transaction[]
-  stockAdjustments: StockAdjustment[]
+  stockAdjustments: InventoryAdjustment[]
+  inventorySummary: InventorySummary
   settings: StoreSettings
   globalSearch: string
   setGlobalSearch: (query: string) => void
-  signInDemo: (email: string, role?: DemoUser['role']) => void
-  signOut: () => void
-  addProduct: (input: ProductInput) => ActionResult<Product>
-  editProduct: (id: string, input: ProductInput) => ActionResult<Product>
-  removeProduct: (id: string) => ActionResult
+  signIn: (email: string, password: string) => Promise<ActionResult<User>>
+  signOut: () => Promise<void>
+  refreshAll: () => Promise<void>
+  addCategory: (name: string, description?: string) => Promise<ActionResult<CategoryRecord>>
+  addProduct: (input: ProductInput) => Promise<ActionResult<Product>>
+  editProduct: (id: string, input: ProductUpdateInput) => Promise<ActionResult<Product>>
+  removeProduct: (id: string) => Promise<ActionResult>
   adjustProductStock: (
     productId: string,
     quantityChange: number,
     reason: string,
-  ) => ActionResult<StockAdjustment>
-  completeCheckout: (
-    input: Omit<CheckoutInput, 'cashierName' | 'gstRatePercent'>,
-  ) => ActionResult<Transaction>
+  ) => Promise<ActionResult<InventoryAdjustment>>
+  completeCheckout: (input: CheckoutInput) => Promise<ActionResult<Transaction>>
   updateSettings: (next: StoreSettings) => void
-  resetDemoData: () => AppDataState
 }
 
 export const AppContext = createContext<AppContextValue | null>(null)

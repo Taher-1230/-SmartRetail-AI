@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
   IndianRupee,
+  Loader2,
   PackageCheck,
   Receipt,
   TrendingUp,
@@ -28,8 +30,14 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useApp } from '@/hooks/useApp'
-import { analyticsService } from '@/services/analyticsService'
-import type { DateRangePreset } from '@/types'
+import {
+  analyticsService,
+  type CategorySalesPoint,
+  type RevenueTrendPoint,
+  type TopSellingProduct,
+} from '@/services/analyticsService'
+import { ApiClientError } from '@/services/apiClient'
+import type { DashboardMetrics, DateRangePreset } from '@/types'
 import { getStockStatus } from '@/utils/calculations'
 import { formatCompactINR, formatIndianDateTime, formatINR } from '@/utils/formatters'
 
@@ -40,6 +48,16 @@ const RANGE_LABELS: Record<DateRangePreset, string> = {
   all: 'All Time',
 }
 
+const EMPTY_METRICS: DashboardMetrics = {
+  totalRevenue: 0,
+  grossProfit: 0,
+  profitMarginPercent: 0,
+  totalTransactions: 0,
+  averageOrderValue: 0,
+  lowStockCount: 0,
+  outOfStockCount: 0,
+}
+
 function truncateLabel(value: string, max = 18): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
@@ -47,26 +65,45 @@ function truncateLabel(value: string, max = 18): string {
 export function OverviewPage() {
   const { products, transactions } = useApp()
   const [range, setRange] = useState<DateRangePreset>('30d')
+  const [kpis, setKpis] = useState<DashboardMetrics>(EMPTY_METRICS)
+  const [trendData, setTrendData] = useState<RevenueTrendPoint[]>([])
+  const [categoryData, setCategoryData] = useState<CategorySalesPoint[]>([])
+  const [topProducts, setTopProducts] = useState<TopSellingProduct[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
-  const kpis = useMemo(
-    () => analyticsService.getKPIs(products, transactions, range),
-    [products, transactions, range],
-  )
-
-  const trendData = useMemo(
-    () => analyticsService.getRevenueTrend(transactions, range),
-    [transactions, range],
-  )
-
-  const categoryData = useMemo(
-    () => analyticsService.getSalesByCategory(transactions, range),
-    [transactions, range],
-  )
-
-  const topProducts = useMemo(
-    () => analyticsService.getTopSellingProducts(transactions, range, 5),
-    [transactions, range],
-  )
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      setLoading(true)
+      setError(null)
+      try {
+        const [summaryRes, trendRes, catRes, topRes] = await Promise.all([
+          analyticsService.getSummary(range),
+          analyticsService.getRevenueTrend(range),
+          analyticsService.getSalesByCategory(range),
+          analyticsService.getTopSellingProducts(range, 5),
+        ])
+        if (!active) return
+        setKpis(summaryRes)
+        setTrendData(trendRes)
+        setCategoryData(catRes)
+        setTopProducts(topRes)
+      } catch (err) {
+        if (!active) return
+        setError(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to load dashboard analytics from backend.',
+        )
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [range, transactions.length])
 
   const recentTransactions = useMemo(() => transactions.slice(0, 6), [transactions])
 
@@ -86,18 +123,31 @@ export function OverviewPage() {
     <div className="space-y-6">
       <PageHeader
         title="Business Overview"
-        description={`Store performance computed from active inventory and sales (${RANGE_LABELS[range]}).`}
+        description={`Live store analytics computed from PostgreSQL records (${RANGE_LABELS[range]}).`}
         actions={
-          <Tabs value={range} onValueChange={(v) => setRange(v as DateRangePreset)}>
-            <TabsList aria-label="Date range filter">
-              <TabsTrigger value="7d">7D</TabsTrigger>
-              <TabsTrigger value="30d">30D</TabsTrigger>
-              <TabsTrigger value="90d">90D</TabsTrigger>
-              <TabsTrigger value="all">All</TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <div className="flex items-center gap-2">
+            {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+            <Tabs value={range} onValueChange={(v) => setRange(v as DateRangePreset)}>
+              <TabsList aria-label="Date range filter">
+                <TabsTrigger value="7d">7D</TabsTrigger>
+                <TabsTrigger value="30d">30D</TabsTrigger>
+                <TabsTrigger value="90d">90D</TabsTrigger>
+                <TabsTrigger value="all">All</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
         }
       />
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {error}
+        </div>
+      )}
 
       {/* KPI Row */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -111,7 +161,7 @@ export function OverviewPage() {
         <KpiCard
           title="Gross Profit"
           value={formatINR(kpis.grossProfit)}
-          subtitle={`${kpis.profitMarginPercent}% net margin`}
+          subtitle={`${kpis.profitMarginPercent}% gross margin (excl. OpEx)`}
           icon={TrendingUp}
           tone="navy"
         />
@@ -135,7 +185,7 @@ export function OverviewPage() {
       <div className="grid gap-6 lg:grid-cols-12">
         <Card className="min-w-0 lg:col-span-7">
           <CardHeader className="border-b border-slate-100 pb-4">
-            <CardTitle>Revenue & Profit Trend</CardTitle>
+            <CardTitle>Revenue & Gross Profit Trend</CardTitle>
             <CardDescription>
               Daily invoiced sales compared against gross profit ({RANGE_LABELS[range]})
             </CardDescription>
@@ -251,7 +301,6 @@ export function OverviewPage() {
 
       {/* Bottom 3-Column Operational Panels */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Top Selling Products */}
         <Card className="min-w-0 lg:col-span-4">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-slate-100 pb-3">
             <div className="min-w-0">
@@ -297,7 +346,6 @@ export function OverviewPage() {
           </CardContent>
         </Card>
 
-        {/* Recent Transactions */}
         <Card className="min-w-0 lg:col-span-4">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-slate-100 pb-3">
             <div className="min-w-0">
@@ -346,7 +394,6 @@ export function OverviewPage() {
           </CardContent>
         </Card>
 
-        {/* Low Stock Alerts */}
         <Card className="min-w-0 lg:col-span-4">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-slate-100 pb-3">
             <div className="min-w-0">

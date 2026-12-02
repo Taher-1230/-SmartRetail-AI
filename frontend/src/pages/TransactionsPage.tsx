@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { FileText, Receipt, Search } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { AlertCircle, FileText, Loader2, Receipt, Search } from 'lucide-react'
 import { PrintableReceiptModal } from '@/components/pos/PrintableReceiptModal'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageHeader } from '@/components/shared/PageHeader'
@@ -23,8 +23,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useApp } from '@/hooks/useApp'
+import { ApiClientError } from '@/services/apiClient'
+import { transactionService } from '@/services/transactionService'
 import type { DateRangePreset, Transaction } from '@/types'
-import { filterTransactionsByRange } from '@/utils/calculations'
 import { formatIndianDateTime, formatINR } from '@/utils/formatters'
 
 export function TransactionsPage() {
@@ -32,27 +33,45 @@ export function TransactionsPage() {
   const [query, setQuery] = useState('')
   const [paymentFilter, setPaymentFilter] = useState<string>('all')
   const [range, setRange] = useState<DateRangePreset>('90d')
+  const [rows, setRows] = useState<Transaction[]>(transactions)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [selectedTxn, setSelectedTxn] = useState<Transaction | null>(null)
 
-  const filteredTransactions = useMemo(() => {
-    const byRange = filterTransactionsByRange(transactions, range)
-    const q = query.trim().toLowerCase()
-    return byRange.filter((txn) => {
-      const matchesPayment = paymentFilter === 'all' || txn.paymentMethod === paymentFilter
-      const matchesQuery =
-        !q ||
-        txn.invoiceNumber.toLowerCase().includes(q) ||
-        txn.customerName.toLowerCase().includes(q) ||
-        txn.items.some((item) => item.productName.toLowerCase().includes(q))
-      return matchesPayment && matchesQuery
-    })
-  }, [transactions, range, paymentFilter, query])
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      setLoading(true)
+      setError(null)
+      try {
+        const res = await transactionService.listSales({
+          q: query,
+          paymentMethod: paymentFilter,
+          range,
+        })
+        if (!active) return
+        setRows(res)
+      } catch (err) {
+        if (!active) return
+        setError(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to load transactions from backend.',
+        )
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [query, paymentFilter, range, transactions.length])
 
   const summary = useMemo(() => {
-    const revenue = filteredTransactions.reduce((sum, t) => sum + t.totalAmount, 0)
-    const profit = filteredTransactions.reduce((sum, t) => sum + t.grossProfit, 0)
-    return { count: filteredTransactions.length, revenue, profit }
-  }, [filteredTransactions])
+    const revenue = rows.reduce((sum, t) => sum + t.totalAmount, 0)
+    const profit = rows.reduce((sum, t) => sum + t.grossProfit, 0)
+    return { count: rows.length, revenue, profit }
+  }, [rows])
 
   return (
     <div className="space-y-6">
@@ -61,6 +80,7 @@ export function TransactionsPage() {
         description="Inspect completed invoices, payment modes, gross profit, and reprint customer receipts."
         actions={
           <div className="tabular-nums flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs">
+            {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
             <span className="text-slate-500">
               Showing <strong className="text-slate-900">{summary.count}</strong> bills
             </span>
@@ -70,11 +90,21 @@ export function TransactionsPage() {
             </span>
             <span className="hidden text-slate-300 sm:inline">|</span>
             <span className="text-slate-500">
-              Profit <strong className="text-[#059669]">{formatINR(summary.profit)}</strong>
+              Gross Profit <strong className="text-[#059669]">{formatINR(summary.profit)}</strong>
             </span>
           </div>
         }
       />
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {error}
+        </div>
+      )}
 
       <Card>
         <CardContent className="p-4">
@@ -122,7 +152,7 @@ export function TransactionsPage() {
       </Card>
 
       <Card className="min-w-0 overflow-hidden">
-        {filteredTransactions.length === 0 ? (
+        {rows.length === 0 ? (
           <div className="p-6">
             <EmptyState
               icon={Receipt}
@@ -152,12 +182,12 @@ export function TransactionsPage() {
                 <TableHead>Items</TableHead>
                 <TableHead>Payment</TableHead>
                 <TableHead className="text-right">Total</TableHead>
-                <TableHead className="text-right">Profit</TableHead>
+                <TableHead className="text-right">Gross Profit</TableHead>
                 <TableHead className="text-right">Receipt</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredTransactions.map((txn) => {
+              {rows.map((txn) => {
                 const totalQty = txn.items.reduce((s, i) => s + i.quantity, 0)
                 return (
                   <TableRow key={txn.id}>

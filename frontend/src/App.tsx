@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Loader2 } from 'lucide-react'
+import { ToastProvider } from '@/components/shared/ToastProvider'
 import { AppProvider } from '@/context/AppContext'
 import { useApp } from '@/hooks/useApp'
-import { ToastProvider } from '@/components/shared/ToastProvider'
 import { AppLayout } from '@/layouts/AppLayout'
 import { AiIntelligencePage } from '@/pages/AiIntelligencePage'
 import { InventoryPage } from '@/pages/InventoryPage'
@@ -14,7 +15,19 @@ import { SettingsPage } from '@/pages/SettingsPage'
 import { TransactionsPage } from '@/pages/TransactionsPage'
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user } = useApp()
+  const { user, isBootstrapping } = useApp()
+
+  if (isBootstrapping) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-slate-600">
+        <div className="flex items-center gap-2.5 text-sm font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
+          Verifying active session...
+        </div>
+      </div>
+    )
+  }
+
   if (!user) {
     return <Navigate to="/login" replace />
   }

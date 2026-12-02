@@ -130,10 +130,10 @@ export function Sidebar({
               'flex items-center gap-2 text-[11px] text-slate-400',
               collapsed && 'justify-center',
             )}
-            title="Demo mode with browser LocalStorage persistence"
+            title="Connected to SmartRetail FastAPI backend"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-[#059669]" aria-hidden="true" />
-            {!collapsed && <span className="truncate">Demo Mode · Local Storage</span>}
+            {!collapsed && <span className="truncate">API Connected · PostgreSQL</span>}
           </div>
         </div>
       </aside>

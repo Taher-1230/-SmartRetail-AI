@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -34,7 +35,7 @@ interface StockAdjustmentDialogProps {
     productId: string,
     quantityChange: number,
     reason: string,
-  ) => { ok: boolean; error?: string }
+  ) => Promise<{ ok: boolean; error?: string }>
 }
 
 function StockAdjustmentForm({
@@ -51,18 +52,15 @@ function StockAdjustmentForm({
   const [reasonPreset, setReasonPreset] = useState(ADJUSTMENT_REASONS[0])
   const [customReason, setCustomReason] = useState('')
   const [error, setError] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const trimmedQty = quantity.trim()
   const isWholePositive = /^\d+$/.test(trimmedQty)
   const parsedQty = isWholePositive ? Number.parseInt(trimmedQty, 10) : Number.NaN
-  const delta = Number.isNaN(parsedQty)
-    ? 0
-    : mode === 'add'
-      ? parsedQty
-      : -parsedQty
+  const delta = Number.isNaN(parsedQty) ? 0 : mode === 'add' ? parsedQty : -parsedQty
   const projectedStock = product.stockQuantity + delta
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!isWholePositive || Number.isNaN(parsedQty) || parsedQty <= 0) {
       setError('Enter a positive whole number of units.')
@@ -73,7 +71,9 @@ function StockAdjustmentForm({
       return
     }
     const finalReason = customReason.trim() || reasonPreset
-    const res = onConfirmAdjustment(product.id, delta, finalReason)
+    setIsSubmitting(true)
+    const res = await onConfirmAdjustment(product.id, delta, finalReason)
+    setIsSubmitting(false)
     if (!res.ok) {
       setError(res.error ?? 'Failed to adjust stock.')
       return
@@ -162,10 +162,24 @@ function StockAdjustmentForm({
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={isSubmitting}
+          onClick={() => onOpenChange(false)}
+        >
           Cancel
         </Button>
-        <Button type="submit">Apply Adjustment</Button>
+        <Button type="submit" disabled={isSubmitting}>
+          {isSubmitting ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Updating...
+            </>
+          ) : (
+            'Apply Adjustment'
+          )}
+        </Button>
       </DialogFooter>
     </form>
   )

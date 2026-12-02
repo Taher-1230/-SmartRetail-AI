@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   Banknote,
   Barcode,
   CreditCard,
+  Loader2,
   Minus,
   Plus,
   Search,
@@ -27,14 +28,9 @@ import {
 } from '@/components/ui/select'
 import { useApp } from '@/hooks/useApp'
 import { useToast } from '@/hooks/useToast'
+import { ApiClientError } from '@/services/apiClient'
 import { productService } from '@/services/productService'
-import {
-  PRODUCT_CATEGORIES,
-  type CartItem,
-  type PaymentMethod,
-  type Product,
-  type Transaction,
-} from '@/types'
+import type { CartItem, PaymentMethod, Product, Transaction } from '@/types'
 import { getStockStatus } from '@/utils/calculations'
 import { formatINR } from '@/utils/formatters'
 
@@ -43,16 +39,24 @@ const PAYMENT_OPTIONS: Array<{
   label: string
   icon: typeof Banknote
 }> = [
-  { method: 'UPI', label: 'UPI (Simulated)', icon: Smartphone },
-  { method: 'Card', label: 'Card (Simulated)', icon: CreditCard },
-  { method: 'Cash', label: 'Cash (Simulated)', icon: Banknote },
+  { method: 'UPI', label: 'UPI (Recorded)', icon: Smartphone },
+  { method: 'Card', label: 'Card (Recorded)', icon: CreditCard },
+  { method: 'Cash', label: 'Cash (Recorded)', icon: Banknote },
 ]
 
+function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `pos-${crypto.randomUUID()}`
+  }
+  return `pos-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 export function PointOfSalePage() {
-  const { products, settings, completeCheckout } = useApp()
+  const { categories, products, settings, completeCheckout } = useApp()
   const { showToast } = useToast()
 
   const [barcodeInput, setBarcodeInput] = useState('')
+  const [lookingUpBarcode, setLookingUpBarcode] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [cart, setCart] = useState<CartItem[]>([])
@@ -60,7 +64,13 @@ export function PointOfSalePage() {
   const [customerName, setCustomerName] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI')
   const [checkoutError, setCheckoutError] = useState('')
+  const [isCheckingOut, setIsCheckingOut] = useState(false)
   const [receiptTxn, setReceiptTxn] = useState<Transaction | null>(null)
+  const idempotencyKeyRef = useRef<string>(createIdempotencyKey())
+
+  const resetIdempotencyKey = () => {
+    idempotencyKeyRef.current = createIdempotencyKey()
+  }
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -87,6 +97,7 @@ export function PointOfSalePage() {
       return
     }
 
+    resetIdempotencyKey()
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id)
       if (existing) {
@@ -108,27 +119,34 @@ export function PointOfSalePage() {
     })
   }
 
-  const handleBarcodeLookup = (e: React.FormEvent) => {
+  const handleBarcodeLookup = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = barcodeInput.trim()
-    if (!trimmed) return
+    if (!trimmed || lookingUpBarcode) return
 
-    const found = productService.findByBarcode(products, trimmed)
-    if (!found) {
+    setLookingUpBarcode(true)
+    try {
+      const found = await productService.getByBarcode(trimmed)
+      addProductToCart(found)
+      setBarcodeInput('')
+    } catch (err) {
+      const msg =
+        err instanceof ApiClientError
+          ? err.message
+          : `No active product matched barcode or SKU "${trimmed}".`
       showToast({
         variant: 'error',
-        title: 'Barcode not found',
-        description: `No product matched barcode or SKU "${trimmed}".`,
+        title: 'Barcode lookup failed',
+        description: msg,
       })
-      return
+    } finally {
+      setLookingUpBarcode(false)
     }
-
-    addProductToCart(found)
-    setBarcodeInput('')
   }
 
   const updateCartQuantity = (productId: string, nextQty: number) => {
     setCheckoutError('')
+    resetIdempotencyKey()
     if (nextQty <= 0) {
       setCart((prev) => prev.filter((item) => item.product.id !== productId))
       return
@@ -149,6 +167,7 @@ export function PointOfSalePage() {
   }
 
   const updateItemDiscount = (productId: string, pct: number) => {
+    resetIdempotencyKey()
     const safePct = Math.max(0, Math.min(50, Number.isNaN(pct) ? 0 : pct))
     setCart((prev) =>
       prev.map((item) =>
@@ -197,18 +216,22 @@ export function PointOfSalePage() {
     return !live || item.quantity > live.stockQuantity
   })
 
-  const handleCheckout = () => {
+  const handleCheckout = async () => {
+    if (isCheckingOut) return
     if (totals.discountError) {
       setCheckoutError(totals.discountError)
       return
     }
     setCheckoutError('')
-    const res = completeCheckout({
+    setIsCheckingOut(true)
+    const res = await completeCheckout({
       cart,
       extraDiscountAmount: totals.safeExtra,
       paymentMethod,
       customerName: customerName.trim() || 'Walk-in Customer',
+      idempotencyKey: idempotencyKeyRef.current,
     })
+    setIsCheckingOut(false)
 
     if (!res.ok || !res.data) {
       setCheckoutError(res.error ?? 'Could not complete checkout.')
@@ -223,11 +246,12 @@ export function PointOfSalePage() {
     setCart([])
     setExtraDiscount('0')
     setCustomerName('')
+    resetIdempotencyKey()
     setReceiptTxn(res.data)
     showToast({
       variant: 'success',
       title: `Invoice ${res.data.invoiceNumber} completed`,
-      description: `Collected ${formatINR(res.data.totalAmount)} via ${paymentMethod} (Simulated).`,
+      description: `Recorded ${formatINR(res.data.totalAmount)} (${paymentMethod}).`,
     })
   }
 
@@ -235,9 +259,9 @@ export function PointOfSalePage() {
     <div className="space-y-6">
       <PageHeader
         title="Point of Sale Billing"
-        description="Scan barcodes, apply discounts, verify live stock, and generate printable GST invoices."
+        description="Scan barcodes, apply discounts, verify live stock, and create server-validated GST invoices."
         actions={
-          <Badge variant="secondary">Demo Checkout · No real payment processing</Badge>
+          <Badge variant="secondary">Payment Mode Recorded Only · No Gateway</Badge>
         }
       />
 
@@ -258,8 +282,20 @@ export function PointOfSalePage() {
                     className="pl-9 font-mono text-xs"
                   />
                 </div>
-                <Button type="submit" variant="secondary" className="shrink-0">
-                  Add by Barcode
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  disabled={lookingUpBarcode}
+                  className="shrink-0"
+                >
+                  {lookingUpBarcode ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Looking up...
+                    </>
+                  ) : (
+                    'Add by Barcode'
+                  )}
                 </Button>
               </form>
 
@@ -282,9 +318,9 @@ export function PointOfSalePage() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Categories</SelectItem>
-                      {PRODUCT_CATEGORIES.map((cat) => (
-                        <SelectItem key={cat} value={cat}>
-                          {cat}
+                      {categories.map((cat) => (
+                        <SelectItem key={cat.id} value={cat.name}>
+                          {cat.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -376,6 +412,7 @@ export function PointOfSalePage() {
                   onClick={() => {
                     setCart([])
                     setCheckoutError('')
+                    resetIdempotencyKey()
                   }}
                   className="text-xs font-medium text-red-600 hover:underline"
                 >
@@ -505,6 +542,7 @@ export function PointOfSalePage() {
                     onChange={(e) => {
                       setExtraDiscount(e.target.value)
                       setCheckoutError('')
+                      resetIdempotencyKey()
                     }}
                     className="tabular-nums h-8 w-28 text-right"
                   />
@@ -518,7 +556,7 @@ export function PointOfSalePage() {
 
               {/* Payment Method */}
               <div className="space-y-1.5">
-                <Label>Simulated Payment Method</Label>
+                <Label>Recorded Payment Method</Label>
                 <div className="grid grid-cols-3 gap-2">
                   {PAYMENT_OPTIONS.map(({ method, label, icon: Icon }) => (
                     <button
@@ -542,19 +580,19 @@ export function PointOfSalePage() {
               {/* Totals Summary */}
               <div className="tabular-nums space-y-1.5 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
                 <div className="flex justify-between text-slate-600">
-                  <span>Subtotal</span>
+                  <span>Estimated Subtotal</span>
                   <span>{formatINR(totals.subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-700">
-                  <span>Total Discount</span>
+                  <span>Estimated Discount</span>
                   <span>-{formatINR(totals.discountTotal)}</span>
                 </div>
                 <div className="flex justify-between text-slate-600">
-                  <span>GST ({settings.gstRatePercent}%)</span>
+                  <span>Estimated GST ({settings.gstRatePercent}%)</span>
                   <span>{formatINR(totals.taxAmount)}</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
-                  <span>Total Payable</span>
+                  <span>Estimated Total</span>
                   <span>{formatINR(totals.grandTotal)}</span>
                 </div>
               </div>
@@ -581,10 +619,22 @@ export function PointOfSalePage() {
                 type="button"
                 className="tabular-nums w-full"
                 size="lg"
-                disabled={cart.length === 0 || hasStockConflict || Boolean(totals.discountError)}
-                onClick={handleCheckout}
+                disabled={
+                  isCheckingOut ||
+                  cart.length === 0 ||
+                  hasStockConflict ||
+                  Boolean(totals.discountError)
+                }
+                onClick={() => void handleCheckout()}
               >
-                Complete Checkout ({formatINR(totals.grandTotal)})
+                {isCheckingOut ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Recording Sale...
+                  </>
+                ) : (
+                  `Complete Checkout (${formatINR(totals.grandTotal)})`
+                )}
               </Button>
             </CardContent>
           </Card>

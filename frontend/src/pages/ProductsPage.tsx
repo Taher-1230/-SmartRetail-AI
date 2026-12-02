@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Edit2, Package, Plus, Search, Trash2 } from 'lucide-react'
+import { Ban, Edit2, Loader2, Package, Plus, Search } from 'lucide-react'
 import { ProductFormDialog } from '@/components/products/ProductFormDialog'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -25,14 +25,17 @@ import {
 } from '@/components/ui/table'
 import { useApp } from '@/hooks/useApp'
 import { useToast } from '@/hooks/useToast'
-import { PRODUCT_CATEGORIES, type Product, type ProductInput } from '@/types'
+import type { Product, ProductInput, ProductUpdateInput } from '@/types'
 import { getMarginPercent, getStockStatus } from '@/utils/calculations'
 import { formatINR } from '@/utils/formatters'
 
 export function ProductsPage() {
   const {
+    user,
+    categories,
     products,
     settings,
+    isLoadingData,
     globalSearch,
     setGlobalSearch,
     addProduct,
@@ -41,11 +44,14 @@ export function ProductsPage() {
   } = useApp()
   const { showToast } = useToast()
 
+  const isAdmin = user?.role === 'admin'
+
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [stockFilter, setStockFilter] = useState<string>('all')
   const [formOpen, setFormOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [formError, setFormError] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
 
   const filteredProducts = useMemo(() => {
@@ -81,40 +87,69 @@ export function ProductsPage() {
     setFormOpen(true)
   }
 
-  const handleSubmit = (input: ProductInput) => {
-    if (editingProduct) {
-      const res = editProduct(editingProduct.id, input)
-      if (!res.ok) {
-        setFormError(res.error ?? 'Could not update product.')
-        return
+  const handleSubmit = async (input: ProductInput) => {
+    setIsSubmitting(true)
+    setFormError('')
+    try {
+      if (editingProduct) {
+        const updatePayload: ProductUpdateInput = {
+          name: input.name,
+          sku: input.sku,
+          barcode: input.barcode,
+          categoryId: input.categoryId,
+          brand: input.brand,
+          colour: input.colour,
+          size: input.size,
+          reorderThreshold: input.reorderThreshold,
+        }
+        if (isAdmin) {
+          updatePayload.purchasePrice = input.purchasePrice
+          updatePayload.sellingPrice = input.sellingPrice
+        }
+
+        const res = await editProduct(editingProduct.id, updatePayload)
+        if (!res.ok) {
+          setFormError(res.error ?? 'Could not update product.')
+          return
+        }
+        showToast({
+          variant: 'success',
+          title: 'Product updated',
+          description: `${input.name} (${input.sku}) saved.`,
+        })
+      } else {
+        const res = await addProduct(input)
+        if (!res.ok) {
+          setFormError(res.error ?? 'Could not create product.')
+          return
+        }
+        showToast({
+          variant: 'success',
+          title: 'Product added',
+          description: `${input.name} is now available in POS and Inventory.`,
+        })
       }
-      showToast({
-        variant: 'success',
-        title: 'Product updated',
-        description: `${input.name} (${input.sku}) saved.`,
-      })
-    } else {
-      const res = addProduct(input)
-      if (!res.ok) {
-        setFormError(res.error ?? 'Could not create product.')
-        return
-      }
-      showToast({
-        variant: 'success',
-        title: 'Product added',
-        description: `${input.name} is now available in POS and Inventory.`,
-      })
+      setFormOpen(false)
+    } finally {
+      setIsSubmitting(false)
     }
-    setFormOpen(false)
   }
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = async () => {
     if (!deleteTarget) return
-    removeProduct(deleteTarget.id)
+    const res = await removeProduct(deleteTarget.id)
+    if (!res.ok) {
+      showToast({
+        variant: 'error',
+        title: 'Deactivation failed',
+        description: res.error ?? 'Could not deactivate product.',
+      })
+      return
+    }
     showToast({
       variant: 'info',
-      title: 'Product deleted',
-      description: `${deleteTarget.name} (${deleteTarget.sku}) removed from catalog.`,
+      title: 'Product deactivated',
+      description: `${deleteTarget.name} (${deleteTarget.sku}) deactivated while preserving historical sales.`,
     })
     setDeleteTarget(null)
   }
@@ -123,12 +158,14 @@ export function ProductsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Product Catalog"
-        description={`Manage ${products.length} SKUs across ${PRODUCT_CATEGORIES.length} retail categories.`}
+        description={`Manage ${products.length} active SKUs across ${categories.length} retail categories.`}
         actions={
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            Add Product
-          </Button>
+          isAdmin ? (
+            <Button onClick={openCreate} disabled={categories.length === 0}>
+              <Plus className="h-4 w-4" />
+              Add Product
+            </Button>
+          ) : undefined
         }
       />
 
@@ -154,9 +191,9 @@ export function ProductsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Categories</SelectItem>
-                  {PRODUCT_CATEGORIES.map((cat) => (
-                    <SelectItem key={cat} value={cat}>
-                      {cat}
+                  {categories.map((cat) => (
+                    <SelectItem key={cat.id} value={cat.name}>
+                      {cat.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -179,7 +216,8 @@ export function ProductsPage() {
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
-            <span className="tabular-nums">
+            <span className="tabular-nums flex items-center gap-2">
+              {isLoadingData && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
               Showing <strong className="text-slate-900">{filteredProducts.length}</strong> of{' '}
               <strong className="text-slate-900">{products.length}</strong> products
             </span>
@@ -207,18 +245,20 @@ export function ProductsPage() {
             <EmptyState
               icon={Package}
               title="No matching products"
-              description="No catalog SKUs match your active search query or filters. Clear filters to view all items or add a new SKU."
+              description="No active SKUs match your search query or filters. Clear filters to view all items."
               action={
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setGlobalSearch('')
-                    setCategoryFilter('all')
-                    setStockFilter('all')
-                  }}
-                >
-                  Clear Filters
-                </Button>
+                hasActiveFilters ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setGlobalSearch('')
+                      setCategoryFilter('all')
+                      setStockFilter('all')
+                    }}
+                  >
+                    Clear Filters
+                  </Button>
+                ) : undefined
               }
             />
           </div>
@@ -286,15 +326,18 @@ export function ProductsPage() {
                         >
                           <Edit2 className="h-4 w-4" />
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Delete ${product.name}`}
-                          className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                          onClick={() => setDeleteTarget(product)}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+                        {isAdmin && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Deactivate ${product.name}`}
+                            title="Deactivate product"
+                            className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                            onClick={() => setDeleteTarget(product)}
+                          >
+                            <Ban className="h-4 w-4" />
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -309,8 +352,11 @@ export function ProductsPage() {
         open={formOpen}
         onOpenChange={setFormOpen}
         editingProduct={editingProduct}
+        categories={categories}
+        canEditPricing={isAdmin}
         defaultThreshold={settings.defaultReorderThreshold}
         serverError={formError}
+        isSubmitting={isSubmitting}
         onSubmitProduct={handleSubmit}
       />
 
@@ -319,14 +365,14 @@ export function ProductsPage() {
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null)
         }}
-        title="Delete Product?"
+        title="Deactivate Product?"
         description={
           deleteTarget
-            ? `This will remove "${deleteTarget.name}" (${deleteTarget.sku}) from the active product catalog. Historical transactions will still retain item snapshots.`
+            ? `This will deactivate "${deleteTarget.name}" (${deleteTarget.sku}) from active POS sales while preserving all historical invoices and price snapshots.`
             : ''
         }
-        confirmLabel="Delete Product"
-        onConfirm={handleDeleteConfirm}
+        confirmLabel="Deactivate Product"
+        onConfirm={() => void handleDeleteConfirm()}
       />
     </div>
   )

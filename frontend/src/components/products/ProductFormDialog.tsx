@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Loader2 } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { PRODUCT_CATEGORIES, type Product, type ProductInput } from '@/types'
+import type { CategoryRecord, Product, ProductInput } from '@/types'
 import { getMarginPercent } from '@/utils/calculations'
 import { formatINR } from '@/utils/formatters'
 
@@ -36,7 +37,7 @@ const productSchema = z
       .trim()
       .min(6, 'Barcode must be at least 6 digits')
       .regex(/^[0-9]+$/, 'Barcode must contain digits only'),
-    category: z.enum(PRODUCT_CATEGORIES),
+    categoryId: z.string().min(1, 'Category is required'),
     brand: z.string().trim().min(1, 'Brand is required'),
     colour: z.string().trim().min(1, 'Colour is required'),
     size: z.string().trim().min(1, 'Size is required'),
@@ -59,19 +60,27 @@ interface ProductFormDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   editingProduct: Product | null
+  categories: CategoryRecord[]
+  canEditPricing: boolean
   defaultThreshold: number
   serverError: string
-  onSubmitProduct: (input: ProductInput) => void
+  isSubmitting: boolean
+  onSubmitProduct: (input: ProductInput) => Promise<void>
 }
 
 export function ProductFormDialog({
   open,
   onOpenChange,
   editingProduct,
+  categories,
+  canEditPricing,
   defaultThreshold,
   serverError,
+  isSubmitting,
   onSubmitProduct,
 }: ProductFormDialogProps) {
+  const defaultCategoryId = categories[0]?.id ?? ''
+
   const {
     register,
     control,
@@ -85,7 +94,7 @@ export function ProductFormDialog({
       name: '',
       sku: '',
       barcode: '',
-      category: 'Travelling Bags',
+      categoryId: defaultCategoryId,
       brand: '',
       colour: '',
       size: '',
@@ -108,7 +117,7 @@ export function ProductFormDialog({
           name: editingProduct.name,
           sku: editingProduct.sku,
           barcode: editingProduct.barcode,
-          category: editingProduct.category,
+          categoryId: editingProduct.categoryId,
           brand: editingProduct.brand,
           colour: editingProduct.colour,
           size: editingProduct.size,
@@ -122,7 +131,7 @@ export function ProductFormDialog({
           name: '',
           sku: `SR-NEW-${Math.floor(100 + Math.random() * 899)}`,
           barcode: `8901425${Math.floor(100000 + Math.random() * 899999)}`,
-          category: 'Travelling Bags',
+          categoryId: categories[0]?.id ?? '',
           brand: '',
           colour: '',
           size: '',
@@ -133,10 +142,10 @@ export function ProductFormDialog({
         })
       }
     }
-  }, [open, editingProduct, defaultThreshold, reset])
+  }, [open, editingProduct, categories, defaultThreshold, reset])
 
-  const onValid = (values: ProductFormValues) => {
-    onSubmitProduct(values)
+  const onValid = async (values: ProductFormValues) => {
+    await onSubmitProduct(values)
   }
 
   return (
@@ -146,7 +155,7 @@ export function ProductFormDialog({
           <DialogTitle>{editingProduct ? 'Edit Product' : 'Add New Product'}</DialogTitle>
           <DialogDescription>
             {editingProduct
-              ? 'Update product specifications, pricing, and reorder threshold.'
+              ? 'Update product specifications and reorder threshold.'
               : 'Register a new SKU with unique barcode for POS billing and inventory.'}
           </DialogDescription>
         </DialogHeader>
@@ -211,24 +220,24 @@ export function ProductFormDialog({
                 <Label htmlFor="prod-category">Category</Label>
                 <Controller
                   control={control}
-                  name="category"
+                  name="categoryId"
                   render={({ field }) => (
                     <Select value={field.value} onValueChange={field.onChange}>
                       <SelectTrigger id="prod-category">
-                        <SelectValue />
+                        <SelectValue placeholder="Select category" />
                       </SelectTrigger>
                       <SelectContent>
-                        {PRODUCT_CATEGORIES.map((cat) => (
-                          <SelectItem key={cat} value={cat}>
-                            {cat}
+                        {categories.map((cat) => (
+                          <SelectItem key={cat.id} value={cat.id}>
+                            {cat.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   )}
                 />
-                {errors.category && (
-                  <p className="text-xs text-red-600">{errors.category.message}</p>
+                {errors.categoryId && (
+                  <p className="text-xs text-red-600">{errors.categoryId.message}</p>
                 )}
               </div>
 
@@ -273,13 +282,22 @@ export function ProductFormDialog({
                 </strong>
               </span>
             </div>
+
+            {editingProduct && !canEditPricing && (
+              <p className="rounded border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800">
+                Pricing fields are locked for employee accounts. Only administrators can modify
+                purchase or selling prices.
+              </p>
+            )}
+
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="prod-cost">Purchase Price (₹)</Label>
                 <Input
                   id="prod-cost"
                   type="number"
-                  step="1"
+                  step="0.01"
+                  disabled={Boolean(editingProduct) && !canEditPricing}
                   className="tabular-nums"
                   {...register('purchasePrice')}
                 />
@@ -293,7 +311,8 @@ export function ProductFormDialog({
                 <Input
                   id="prod-price"
                   type="number"
-                  step="1"
+                  step="0.01"
+                  disabled={Boolean(editingProduct) && !canEditPricing}
                   className="tabular-nums"
                   {...register('sellingPrice')}
                 />
@@ -303,11 +322,14 @@ export function ProductFormDialog({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="prod-stock">Stock Quantity</Label>
+                <Label htmlFor="prod-stock">
+                  {editingProduct ? 'Current Stock (Adjust via Inventory)' : 'Initial Stock Quantity'}
+                </Label>
                 <Input
                   id="prod-stock"
                   type="number"
                   step="1"
+                  disabled={Boolean(editingProduct)}
                   className="tabular-nums"
                   {...register('stockQuantity')}
                 />
@@ -333,10 +355,26 @@ export function ProductFormDialog({
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSubmitting}
+              onClick={() => onOpenChange(false)}
+            >
               Cancel
             </Button>
-            <Button type="submit">{editingProduct ? 'Save Changes' : 'Create Product'}</Button>
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Saving...
+                </>
+              ) : editingProduct ? (
+                'Save Changes'
+              ) : (
+                'Create Product'
+              )}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

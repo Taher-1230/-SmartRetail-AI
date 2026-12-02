@@ -6,52 +6,73 @@ A full-stack retail operations and business intelligence platform built for smal
 
 ```text
 SmartRetail-AI/
-├── frontend/     # React + TypeScript + Vite + Tailwind CSS + shadcn/ui (Day 1)
-├── backend/      # FastAPI REST API + PostgreSQL/SQLite (Planned Day 2)
-├── ml/           # Demand forecasting & market basket models (Planned Day 3-4)
+├── frontend/     # React + TypeScript + Vite + Tailwind CSS + shadcn/ui
+├── backend/      # FastAPI + SQLAlchemy 2.x + Alembic + Supabase PostgreSQL
+├── ml/           # Demand forecasting & market basket models (Planned Days 3–4)
 ├── tests/        # Cross-stack integration & E2E test suites (Planned Day 5)
-├── docs/         # Engineering guides, API contract, and QA test reports
+├── docs/         # Engineering guides, DB schema, API contract, and QA reports
 ├── README.md
 └── .gitignore
 ```
 
-## Current Status: Day 1 (Frontend + Service Layer + API Contract)
+## Implemented Features (Through Day 2)
 
-- **Enterprise UI Shell**: Collapsible dark navy sidebar (`#0F172A`), emerald primary accents (`#059669`), neutral background (`#F8FAFC`), and responsive layouts.
-- **Point of Sale (POS)**: Barcode/SKU lookup, cart quantity & discount controls, stock-overflow protection, simulated Cash/UPI/Card checkout, automatic inventory deduction, and printable GST receipts.
-- **Product & Inventory Management**: Full CRUD with Zod validation, unique SKU/barcode enforcement, stock valuation, negative-stock prevention, and timestamped adjustment audit history.
-- **Dynamic Overview Dashboard**: Working `7D` / `30D` / `90D` / `All` date filters and Indian Rupee (`₹`) / `en-IN` date formatting.
-- **Simulated AI Intelligence**: 7-day / 30-day demand forecast, dynamic restocking suggestions, and market basket pairs (explicitly labeled as simulated Day 1 demo data).
-- **Backend-Ready Architecture**: Centralized service layer (`frontend/src/services/`), typed `apiClient` + `.env.example`, canonical TypeScript domain models (`frontend/src/types/index.ts`), and full REST contract in [docs/API_CONTRACT.md](docs/API_CONTRACT.md).
-- **Automated Verification**: 14 Vitest unit & DOM integration tests (`services.test.ts` + `app-e2e.test.tsx`), `oxlint`, `tsc`, and `vite build`.
+- **Authentication & RBAC (`backend/app/routers/auth.py`, `users.py`)**: Argon2 password hashing (`argon2-cffi`), signed HS256 JWTs stored in `HttpOnly`, `SameSite=Lax` cookies, repeated login/logout handling, global `401` session expiration redirect, and `admin` vs `employee` role-based permissions.
+- **Database Security & Migrations (`backend/alembic/`)**: Alembic migrations (`0001_initial_schema`, `0002_enable_rls_lockdown`), PostgreSQL check/unique/FK constraints, `NUMERIC(12, 2)` monetary precision, and Row Level Security enabled with `anon`/`authenticated` Data API table privileges revoked.
+- **Catalog & Barcode Lookup (`backend/app/routers/products.py`, `categories.py`)**: CRUD for Indian retail categories and SKUs with duplicate SKU/barcode protection (`409`), selling price validation (`>= purchasePrice`), barcode endpoint (`GET /api/products/barcode/{barcode}`), and soft deactivation (`is_active = false`) for products referenced by sales.
+- **Inventory Tracking (`backend/app/routers/inventory.py`)**: Live stock valuation, low-stock / out-of-stock alerts, row-locked adjustments (`SELECT ... FOR UPDATE OF products`), negative-stock prevention (`409 NEGATIVE_STOCK`), and immutable `stock_movements` audit logs.
+- **Atomic POS Billing (`backend/app/routers/sales.py`)**: Server-authoritative totals and GST calculation, row-locked multi-item checkout (`POST /api/sales`) with deadlock-safe UUID ordering, automatic rollback on partial stock failure, `Idempotency-Key` deduplication, historical price/cost snapshots in `sale_items`, transaction history filtering, and printable GST receipts.
+- **Dashboard Analytics (`backend/app/routers/dashboard.py`)**: Database-computed KPIs (revenue, gross profit, transaction count, low-stock count), revenue trend series, category breakdown, and top-performing SKUs.
+- **Admin & Demo Tooling (`backend/scripts/`)**: CLI scripts for secure initial admin creation (`create_admin.py`), password reset (`reset_admin_password.py`), and idempotent 90-day demonstration dataset seeding (`seed_demo_data.py`).
+- **React Frontend (`frontend/`)**: Responsive enterprise UI integrated with FastAPI via `VITE_API_BASE_URL` and cookie credentials, explicit error/retry states without silent mock fallbacks, and role-scoped controls.
 
-## Quick Start (Frontend)
+## Quick Start
 
-```bash
+### 1. Backend (`backend/`)
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Edit backend/.env with your Supabase Session Pooler DATABASE_URL and JWT_SECRET_KEY
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe scripts/create_admin.py
+.\.venv\Scripts\python.exe scripts/seed_demo_data.py
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+```
+
+To reset an administrator password later without exposing credentials:
+```powershell
+.\backend\.venv\Scripts\python.exe backend\scripts\reset_admin_password.py
+```
+
+### 2. Frontend (`frontend/`)
+```powershell
 cd frontend
-cp .env.example .env.local   # Optional for Day 1; sets VITE_API_BASE_URL for Day 2
+Copy-Item .env.example .env.local
 npm install
 npm run dev
 ```
 
 ### Verification Commands
-
-```bash
-cd frontend
-npm test        # Run Vitest unit & DOM E2E test suites
-npm run lint    # Run Oxlint static checks
-npm run build   # Run TypeScript check (tsc -b) and production Vite build
+```powershell
+backend\.venv\Scripts\python.exe -m pytest backend\tests -c backend\pytest.ini -v
+npm --prefix frontend test
+npm --prefix frontend run lint
+npm --prefix frontend run build
 ```
 
-## Known Limitations (Day 1)
+## Current Limitations (End of Day 2)
 
-- Client-side `localStorage` persistence only (no database connected yet).
-- Demo-only login (`LoginPage`) with no real password hashing or JWT verification.
-- Simulated POS payments and simulated AI forecast heuristics.
-- Live Chrome DevTools E2E verification could not run in this environment because `DevToolsActivePort` was unavailable on the host; automated DOM verification ran in `jsdom`.
+- **Stateless JWT Cookies (No Server-Side Revocation)**: `smartretail_access_token` is a stateless HS256 JWT (default 60-minute TTL) without a database token-blocklist or `token_version` column; existing tokens remain valid until expiration or explicit client logout/cookie deletion.
+- **CSRF Protection Relies on `SameSite=Lax` & CORS**: State-changing endpoints expect `application/json` and are protected by `SameSite=Lax` cookies plus explicit `CORS` origin whitelisting (`CORS_ORIGINS`), without a separate double-submit CSRF header token.
+- **Simulated AI Intelligence**: `AiIntelligencePage` computes demand forecasts, restocking suggestions, and basket pairings heuristically from live catalog/sales records until ML pipelines are implemented in Days 3–4.
+- **Store Settings & Payment Recording**: Receipt header/business display preferences (`SettingsPage`) remain stored in browser `localStorage` as non-sensitive UI settings, and POS payment methods (`Cash`, `UPI`, `Card`) record payment mode metadata without external payment gateway settlement.
+- **Gross Profit vs. Net Profit**: Analytics report gross profit (`net pre-tax revenue - historical COGS`) rather than net profit (operating expenses like rent/payroll are not modeled yet).
 
 ## Documentation
-
-- [docs/DAY1.md](docs/DAY1.md) — Architecture decisions, setup, Day 2 plan, and interview study guide.
-- [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — Proposed FastAPI REST endpoints, schemas, validation rules, and error payloads.
-- [docs/DAY1_TEST_REPORT.md](docs/DAY1_TEST_REPORT.md) — Honest QA report covering passed tests, bug fixes, and remaining limitations.
+- [docs/DAY2.md](docs/DAY2.md) — Day 2 architecture decisions, auth/checkout flow, setup, and limitations.
+- [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — ER diagram, table definitions, decimal precision, and database constraints.
+- [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — FastAPI REST endpoints, schemas, validation rules, and error payloads.
+- [docs/DAY2_TEST_REPORT.md](docs/DAY2_TEST_REPORT.md) — Honest Day 2 automated, PostgreSQL, security, and verification report.
+- [docs/DAY1.md](docs/DAY1.md) & [docs/DAY1_TEST_REPORT.md](docs/DAY1_TEST_REPORT.md) — Day 1 baseline documentation.

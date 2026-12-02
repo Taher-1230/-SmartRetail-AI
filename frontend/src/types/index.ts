@@ -7,7 +7,7 @@ export const PRODUCT_CATEGORIES = [
   'Festive & Gift Combos',
 ] as const
 
-export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number]
+export type ProductCategory = string
 
 export type StockStatus = 'in_stock' | 'low_stock' | 'out_of_stock'
 
@@ -15,25 +15,34 @@ export type PaymentMethod = 'Cash' | 'UPI' | 'Card'
 
 export type DateRangePreset = '7d' | '30d' | '90d' | 'all'
 
-export type UserRole = 'Store Owner' | 'Store Manager' | 'POS Cashier'
+export type UserRole = 'admin' | 'employee'
 
 export interface User {
   id: string
   name: string
   email: string
   role: UserRole
-  storeId?: string
+  isActive: boolean
   isDemo?: boolean
+  createdAt?: string
 }
 
 export type DemoUser = User
+
+export interface CategoryRecord {
+  id: string
+  name: string
+  description: string | null
+  createdAt: string
+}
 
 export interface Product {
   id: string
   name: string
   sku: string
   barcode: string
-  category: ProductCategory
+  categoryId: string
+  category: string
   brand: string
   colour: string
   size: string
@@ -41,32 +50,74 @@ export interface Product {
   sellingPrice: number
   stockQuantity: number
   reorderThreshold: number
+  isActive: boolean
+  isDemo?: boolean
   createdAt: string
   updatedAt: string
 }
 
-export type ProductInput = Omit<Product, 'id' | 'createdAt' | 'updatedAt'>
+export interface ProductInput {
+  name: string
+  sku: string
+  barcode: string
+  categoryId: string
+  brand: string
+  colour: string
+  size: string
+  purchasePrice: number
+  sellingPrice: number
+  stockQuantity: number
+  reorderThreshold: number
+}
+
+export interface ProductUpdateInput {
+  name?: string
+  sku?: string
+  barcode?: string
+  categoryId?: string
+  brand?: string
+  colour?: string
+  size?: string
+  purchasePrice?: number
+  sellingPrice?: number
+  reorderThreshold?: number
+  isActive?: boolean
+}
 
 export interface InventoryAdjustment {
   id: string
   productId: string
   productName: string
   sku: string
+  actorId?: string
+  adjustedBy: string
+  saleId?: string | null
+  movementType: 'RESTOCK' | 'ADJUSTMENT' | 'SALE' | 'INITIAL_SEED'
   previousQuantity: number
   quantityChange: number
   newQuantity: number
   reason: string
-  adjustedBy: string
+  isDemo?: boolean
   createdAt: string
 }
 
 export type StockAdjustment = InventoryAdjustment
 
+export interface InventorySummary {
+  totalUnits: number
+  costValue: number
+  retailValue: number
+  lowStockCount: number
+  outOfStockCount: number
+  healthyStockCount: number
+}
+
 export interface TransactionItem {
+  id?: string
   productId: string
   productName: string
   sku: string
-  category: ProductCategory
+  category: string
   quantity: number
   unitPrice: number
   unitCost: number
@@ -79,7 +130,7 @@ export interface Transaction {
   invoiceNumber: string
   createdAt: string
   customerName: string
-  customerPhone?: string
+  customerPhone?: string | null
   paymentMethod: PaymentMethod
   items: TransactionItem[]
   subtotal: number
@@ -88,6 +139,7 @@ export interface Transaction {
   totalAmount: number
   grossProfit: number
   cashierName: string
+  isDemo?: boolean
 }
 
 export interface DashboardMetrics {
@@ -98,6 +150,7 @@ export interface DashboardMetrics {
   averageOrderValue: number
   lowStockCount: number
   outOfStockCount: number
+  profitNote?: string
 }
 
 export interface StoreSettings {
@@ -148,7 +201,7 @@ export interface RestockRecommendation {
   productId: string
   productName: string
   sku: string
-  category: ProductCategory
+  category: string
   currentStock: number
   reorderThreshold: number
   avgDailySales: number
@@ -161,21 +214,13 @@ export interface RestockRecommendation {
 export interface MarketBasketPair {
   id: string
   antecedentName: string
-  antecedentCategory: ProductCategory
+  antecedentCategory: string
   consequentName: string
-  consequentCategory: ProductCategory
+  consequentCategory: string
   support: number
   confidence: number
   lift: number
   coOccurrences: number
-}
-
-export interface AppDataState {
-  products: Product[]
-  transactions: Transaction[]
-  stockAdjustments: InventoryAdjustment[]
-  settings: StoreSettings
-  version: number
 }
 
 export interface ApiFieldError {

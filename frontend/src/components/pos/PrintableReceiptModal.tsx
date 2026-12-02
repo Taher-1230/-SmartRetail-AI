@@ -33,10 +33,10 @@ export function PrintableReceiptModal({
         <DialogHeader className="no-print">
           <div className="flex items-center gap-2">
             <DialogTitle>Tax Invoice Receipt</DialogTitle>
-            <Badge variant="default">Simulated Payment</Badge>
+            <Badge variant="default">Recorded</Badge>
           </div>
           <DialogDescription>
-            Invoice {transaction.invoiceNumber} recorded and inventory updated.
+            Invoice {transaction.invoiceNumber} saved to database and inventory updated.
           </DialogDescription>
         </DialogHeader>
 
@@ -68,7 +68,7 @@ export function PrintableReceiptModal({
             </div>
             <div className="flex justify-between">
               <span className="text-slate-500">Payment Mode:</span>
-              <span className="font-medium">{transaction.paymentMethod} (Simulated)</span>
+              <span className="font-medium">{transaction.paymentMethod}</span>
             </div>
           </div>
 
@@ -82,7 +82,7 @@ export function PrintableReceiptModal({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {transaction.items.map((item) => (
-                <tr key={item.productId}>
+                <tr key={item.id ?? item.productId}>
                   <td className="py-1.5 pr-2">
                     <p className="font-medium text-slate-900">{item.productName}</p>
                     <p className="text-[10px] text-slate-500">
@@ -121,7 +121,7 @@ export function PrintableReceiptModal({
           </div>
 
           <p className="mt-4 text-center text-[10px] text-slate-400">
-            Thank you for shopping at {settings.storeName}. Demo receipt — no real payment processed.
+            Thank you for shopping at {settings.storeName}. Cashier: {transaction.cashierName}.
           </p>
         </div>
 

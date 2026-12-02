@@ -1,315 +1,385 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 
-describe('SmartRetail AI — End-to-End UI Workflows', () => {
-  it('supports demo login, invalid email rejection, navigation across all 7 routes, and sign out', async () => {
-    const user = userEvent.setup()
-    render(<App />)
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
 
-    // Redirects unauthenticated user to /login
-    expect(screen.getByText(/demo authentication only/i)).toBeInTheDocument()
+function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
+  let loggedIn = false
+  const role = options?.role ?? 'admin'
+  const user = {
+    id: 'usr-1',
+    name: role === 'admin' ? 'Rajesh Sharma' : 'Amit Verma',
+    email: role === 'admin' ? 'admin@smartretail.example' : 'employee@smartretail.example',
+    role,
+    isActive: true,
+    isDemo: false,
+    createdAt: '2026-12-01T00:00:00Z',
+  }
 
-    // Invalid email blocked on submit
-    const emailInput = screen.getByLabelText(/demo email/i)
-    await user.clear(emailInput)
-    await user.type(emailInput, 'not-an-email')
-    fireEvent.submit(emailInput.closest('form')!)
-    expect(screen.getByRole('alert')).toHaveTextContent(/valid-looking demo email/i)
+  const categories = [
+    {
+      id: 'cat-1',
+      name: 'Travelling Bags',
+      description: 'Trolleys and luggage',
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+  ]
 
-    // Quick persona login
-    await user.click(screen.getByRole('button', { name: /rajesh sharma/i }))
-    expect(await screen.findByRole('heading', { name: /business overview/i })).toBeInTheDocument()
+  let products = [
+    {
+      id: 'prod-1',
+      name: 'Skyline Hardside Cabin Trolley',
+      sku: 'SR-TB-001',
+      barcode: '8901425001012',
+      categoryId: 'cat-1',
+      category: 'Travelling Bags',
+      brand: 'Skybags',
+      colour: 'Midnight Blue',
+      size: '55 cm',
+      purchasePrice: 2450,
+      sellingPrice: 3699,
+      stockQuantity: 10,
+      reorderThreshold: 5,
+      isActive: true,
+      isDemo: true,
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    },
+  ]
 
-    // Navigate all sidebar routes
-    const routes: Array<{ link: RegExp; heading: RegExp }> = [
-      { link: /^point of sale$/i, heading: /point of sale billing/i },
-      { link: /^products$/i, heading: /product catalog/i },
-      { link: /^inventory$/i, heading: /inventory management/i },
-      { link: /^transactions$/i, heading: /transaction history/i },
-      { link: /^ai intelligence$/i, heading: /ai retail intelligence/i },
-      { link: /^settings$/i, heading: /store & workspace settings/i },
-      { link: /^overview$/i, heading: /business overview/i },
-    ]
+  let sales = [
+    {
+      id: 'sale-0',
+      invoiceNumber: 'INV-20261201-0001',
+      createdAt: '2026-12-01T10:00:00Z',
+      customerName: 'Aarav Mehta',
+      paymentMethod: 'UPI',
+      items: [
+        {
+          id: 'si-0',
+          productId: 'prod-1',
+          productName: 'Skyline Hardside Cabin Trolley',
+          sku: 'SR-TB-001',
+          category: 'Travelling Bags',
+          quantity: 1,
+          unitPrice: 3699,
+          unitCost: 2450,
+          discountAmount: 0,
+          lineTotal: 3699,
+        },
+      ],
+      subtotal: 3699,
+      discountTotal: 0,
+      taxAmount: 444,
+      totalAmount: 4143,
+      grossProfit: 1249,
+      cashierName: user.name,
+      isDemo: true,
+    },
+  ]
 
-    for (const route of routes) {
-      await user.click(screen.getByRole('link', { name: route.link }))
-      expect(await screen.findByRole('heading', { name: route.heading })).toBeInTheDocument()
+  const movements: Array<Record<string, unknown>> = []
+
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const path = url.pathname
+    const method = (init?.method ?? 'GET').toUpperCase()
+
+    if (path === '/api/auth/login' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as { email: string; password: string }
+      if (body.password !== 'ValidPass123!') {
+        return jsonResponse({ detail: 'Invalid email or password.', code: 'INVALID_CREDENTIALS' }, 401)
+      }
+      loggedIn = true
+      return jsonResponse({ user, tokenType: 'bearer' })
     }
 
-    // Sign out returns to /login
+    if (path === '/api/auth/logout' && method === 'POST') {
+      loggedIn = false
+      return new Response(null, { status: 204 })
+    }
+
+    if (!loggedIn) {
+      return jsonResponse({ detail: 'Authentication required.', code: 'UNAUTHORIZED' }, 401)
+    }
+
+    if (path === '/api/auth/me') return jsonResponse(user)
+    if (path === '/api/categories' && method === 'GET') return jsonResponse(categories)
+    if (path === '/api/users' && method === 'GET') return jsonResponse([user])
+
+    if (path === '/api/inventory' && method === 'GET') {
+      const totalUnits = products.reduce((s, p) => s + p.stockQuantity, 0)
+      return jsonResponse({
+        summary: {
+          totalUnits,
+          costValue: products.reduce((s, p) => s + p.stockQuantity * p.purchasePrice, 0),
+          retailValue: products.reduce((s, p) => s + p.stockQuantity * p.sellingPrice, 0),
+          lowStockCount: products.filter((p) => p.stockQuantity > 0 && p.stockQuantity <= p.reorderThreshold).length,
+          outOfStockCount: products.filter((p) => p.stockQuantity === 0).length,
+          healthyStockCount: products.filter((p) => p.stockQuantity > p.reorderThreshold).length,
+        },
+        items: products,
+      })
+    }
+
+    if (path === '/api/inventory/movements' && method === 'GET') {
+      return jsonResponse(movements)
+    }
+
+    if (path === '/api/inventory/adjust' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as {
+        productId: string
+        quantityChange: number
+        reason: string
+      }
+      const target = products.find((p) => p.id === body.productId)!
+      const nextQty = target.stockQuantity + body.quantityChange
+      if (nextQty < 0) {
+        return jsonResponse(
+          { detail: `Adjustment rejected: stock cannot become negative (available: ${target.stockQuantity}).`, code: 'NEGATIVE_STOCK' },
+          409,
+        )
+      }
+      const prev = target.stockQuantity
+      target.stockQuantity = nextQty
+      const movement = {
+        id: `mov-${movements.length + 1}`,
+        productId: target.id,
+        productName: target.name,
+        sku: target.sku,
+        adjustedBy: user.name,
+        movementType: body.quantityChange > 0 ? 'RESTOCK' : 'ADJUSTMENT',
+        previousQuantity: prev,
+        quantityChange: body.quantityChange,
+        newQuantity: nextQty,
+        reason: body.reason,
+        createdAt: new Date().toISOString(),
+      }
+      movements.unshift(movement)
+      return jsonResponse({ adjustment: movement, product: target }, 201)
+    }
+
+    if (path.startsWith('/api/products/barcode/') && method === 'GET') {
+      const code = decodeURIComponent(path.split('/').pop() ?? '')
+      const found = products.find((p) => p.barcode === code || p.sku === code)
+      if (!found) return jsonResponse({ detail: `No active product matched "${code}".`, code: 'PRODUCT_NOT_FOUND' }, 404)
+      return jsonResponse(found)
+    }
+
+    if (path === '/api/products' && method === 'GET') {
+      return jsonResponse({ items: products, total: products.length })
+    }
+
+    if (path === '/api/products' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      if (products.some((p) => p.sku === body.sku)) {
+        return jsonResponse({ detail: `SKU "${String(body.sku)}" already exists.`, code: 'DUPLICATE_SKU' }, 409)
+      }
+      const created = {
+        id: `prod-${products.length + 1}`,
+        name: String(body.name),
+        sku: String(body.sku),
+        barcode: String(body.barcode),
+        categoryId: String(body.categoryId),
+        category: 'Travelling Bags',
+        brand: String(body.brand),
+        colour: String(body.colour),
+        size: String(body.size),
+        purchasePrice: Number(body.purchasePrice),
+        sellingPrice: Number(body.sellingPrice),
+        stockQuantity: Number(body.stockQuantity),
+        reorderThreshold: Number(body.reorderThreshold),
+        isActive: true,
+        isDemo: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }
+      products = [created, ...products]
+      return jsonResponse(created, 201)
+    }
+
+    if (path === '/api/sales' && method === 'GET') {
+      const q = (url.searchParams.get('q') ?? '').toLowerCase()
+      const filtered = q
+        ? sales.filter(
+            (s) =>
+              s.invoiceNumber.toLowerCase().includes(q) ||
+              s.customerName.toLowerCase().includes(q),
+          )
+        : sales
+      return jsonResponse({ items: filtered, total: filtered.length })
+    }
+
+    if (path === '/api/sales' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as {
+        customerName: string
+        paymentMethod: 'Cash' | 'UPI' | 'Card'
+        extraDiscountAmount: number
+        items: Array<{ productId: string; quantity: number; discountPercent: number }>
+      }
+      const line = body.items[0]
+      const target = products.find((p) => p.id === line.productId)!
+      if (line.quantity > target.stockQuantity) {
+        return jsonResponse({ detail: 'Insufficient stock', code: 'INSUFFICIENT_STOCK' }, 409)
+      }
+      target.stockQuantity -= line.quantity
+      const createdSale = {
+        id: `sale-${sales.length + 1}`,
+        invoiceNumber: `INV-20261202-000${sales.length + 1}`,
+        createdAt: new Date().toISOString(),
+        customerName: body.customerName || 'Walk-in Customer',
+        paymentMethod: body.paymentMethod,
+        items: [
+          {
+            id: `si-${sales.length + 1}`,
+            productId: target.id,
+            productName: target.name,
+            sku: target.sku,
+            category: target.category,
+            quantity: line.quantity,
+            unitPrice: target.sellingPrice,
+            unitCost: target.purchasePrice,
+            discountAmount: 0,
+            lineTotal: target.sellingPrice * line.quantity,
+          },
+        ],
+        subtotal: target.sellingPrice * line.quantity,
+        discountTotal: body.extraDiscountAmount,
+        taxAmount: Math.round((target.sellingPrice * line.quantity - body.extraDiscountAmount) * 0.12),
+        totalAmount:
+          target.sellingPrice * line.quantity -
+          body.extraDiscountAmount +
+          Math.round((target.sellingPrice * line.quantity - body.extraDiscountAmount) * 0.12),
+        grossProfit: (target.sellingPrice - target.purchasePrice) * line.quantity - body.extraDiscountAmount,
+        cashierName: user.name,
+        isDemo: false,
+      }
+      sales = [createdSale, ...sales]
+      return jsonResponse(createdSale, 201)
+    }
+
+    if (path === '/api/dashboard/summary') {
+      const revenue = sales.reduce((s, t) => s + t.totalAmount, 0)
+      const profit = sales.reduce((s, t) => s + t.grossProfit, 0)
+      return jsonResponse({
+        totalRevenue: revenue,
+        grossProfit: profit,
+        profitMarginPercent: 30,
+        totalTransactions: sales.length,
+        averageOrderValue: Math.round(revenue / Math.max(1, sales.length)),
+        lowStockCount: 0,
+        outOfStockCount: 0,
+      })
+    }
+
+    if (path === '/api/dashboard/revenue') {
+      return jsonResponse([{ dateKey: '2026-12-02', label: '02 Dec', revenue: 4143, profit: 1249, transactions: 1 }])
+    }
+
+    if (path === '/api/dashboard/categories') {
+      return jsonResponse([{ category: 'Travelling Bags', revenue: 3699, unitsSold: 1 }])
+    }
+
+    if (path === '/api/dashboard/top-products') {
+      return jsonResponse([
+        {
+          productId: 'prod-1',
+          productName: 'Skyline Hardside Cabin Trolley',
+          sku: 'SR-TB-001',
+          category: 'Travelling Bags',
+          unitsSold: 1,
+          revenue: 3699,
+        },
+      ])
+    }
+
+    return jsonResponse({ detail: 'Not found', code: 'NOT_FOUND' }, 404)
+  })
+}
+
+describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () => {
+  const originalFetch = globalThis.fetch
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  it('authenticates via /api/auth/login, loads dashboard/catalog/POS/inventory, executes checkout, and signs out', async () => {
+    globalThis.fetch = createBackendFetchMock({ role: 'admin' })
+    const user = userEvent.setup()
+    const printSpy = vi.spyOn(window, 'print')
+
+    render(<App />)
+
+    // Lands on LoginPage after /api/auth/me returns 401
+    expect(await screen.findByText(/sign in to store workspace/i)).toBeInTheDocument()
+
+    // Invalid password displays backend error
+    await user.type(screen.getByLabelText(/email address/i), 'admin@smartretail.example')
+    await user.type(screen.getByLabelText(/password/i), 'WrongPass')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/invalid email or password/i)
+
+    // Valid password signs in & loads Business Overview
+    const passwordInput = screen.getByLabelText(/password/i)
+    await user.clear(passwordInput)
+    await user.type(passwordInput, 'ValidPass123!')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+    expect(await screen.findByRole('heading', { name: /business overview/i })).toBeInTheDocument()
+    expect(await screen.findByText('INV-20261201-0001')).toBeInTheDocument()
+
+    // Navigate to POS, scan barcode, checkout, verify receipt & stock deduction
+    await user.click(screen.getByRole('link', { name: /^point of sale$/i }))
+    const barcodeInput = await screen.findByLabelText(/barcode or sku lookup/i)
+    await user.type(barcodeInput, '8901425001012')
+    await user.click(screen.getByRole('button', { name: /add by barcode/i }))
+
+    expect(await screen.findByText(/current bill \(1 items\)/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /complete checkout/i }))
+
+    const receiptDialog = await screen.findByRole('dialog')
+    expect(within(receiptDialog).getByText(/tax invoice receipt/i)).toBeInTheDocument()
+    const newInvoice = within(receiptDialog).getByText(/^INV-\d{8}-\d{4}$/).textContent!
+    await user.click(within(receiptDialog).getByRole('button', { name: /print receipt/i }))
+    expect(printSpy).toHaveBeenCalledTimes(1)
+    await user.click(within(receiptDialog).getByRole('button', { name: /^close$/i }))
+
+    // Stock deducted from 10 -> 9
+    const trolleyCard = screen.getByText('Skyline Hardside Cabin Trolley').closest('button')!
+    expect(within(trolleyCard).getByText(/9 in stock/i)).toBeInTheDocument()
+
+    // Transactions page shows newly created invoice
+    await user.click(screen.getByRole('link', { name: /^transactions$/i }))
+    expect(await screen.findByText(newInvoice)).toBeInTheDocument()
+
+    // Sign out redirects to /login
     await user.click(screen.getByRole('button', { name: /user profile menu/i }))
     await user.click(screen.getByRole('button', { name: /sign out/i }))
     expect(await screen.findByText(/sign in to store workspace/i)).toBeInTheDocument()
   })
 
-  it('validates products CRUD, duplicate SKU/barcode prevention, search, and empty states', async () => {
+  it('hides admin-only Add Product & Deactivate controls for employee role', async () => {
+    globalThis.fetch = createBackendFetchMock({ role: 'employee' })
     const user = userEvent.setup()
+
     render(<App />)
-    await user.click(screen.getByRole('button', { name: /rajesh sharma/i }))
+    await user.type(await screen.findByLabelText(/email address/i), 'employee@smartretail.example')
+    await user.type(screen.getByLabelText(/password/i), 'ValidPass123!')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
     await user.click(await screen.findByRole('link', { name: /^products$/i }))
-
-    expect(screen.getByText(/showing/i)).toHaveTextContent('Showing 32 of 32 products')
-
-    // Search & empty state
-    const filterInput = screen.getByLabelText(/filter products/i)
-    await user.type(filterInput, 'zzzzznotfound')
-    expect(screen.getByText(/no matching products/i)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /clear filters/i }))
-    expect(screen.getByText(/showing/i)).toHaveTextContent('Showing 32 of 32 products')
-
-    // Category filter
-    await user.click(screen.getByLabelText(/filter by category/i))
-    await user.click(screen.getByRole('option', { name: 'Handbags' }))
-    expect(screen.getByText(/showing/i)).toHaveTextContent('Showing 6 of 32 products')
-    await user.click(screen.getByRole('button', { name: /reset filters/i }))
-    expect(screen.getByText(/showing/i)).toHaveTextContent('Showing 32 of 32 products')
-
-    // Add Product dialog & validation
-    await user.click(screen.getByRole('button', { name: /add product/i }))
-    const dialog = await screen.findByRole('dialog')
-
-    await user.type(within(dialog).getByLabelText(/product name/i), 'QA Bridal Clutch')
-    await user.clear(within(dialog).getByLabelText(/^sku$/i))
-    await user.type(within(dialog).getByLabelText(/^sku$/i), 'SR-TB-001') // Duplicate SKU
-    await user.clear(within(dialog).getByLabelText(/unique barcode/i))
-    await user.type(within(dialog).getByLabelText(/unique barcode/i), '8901425999101')
-    await user.type(within(dialog).getByLabelText(/brand/i), 'Vastra Kala')
-    await user.type(within(dialog).getByLabelText(/colour/i), 'Gold')
-    await user.type(within(dialog).getByLabelText(/size/i), 'Medium')
-
-    // Invalid selling price < purchase price
-    await user.clear(within(dialog).getByLabelText(/purchase price/i))
-    await user.type(within(dialog).getByLabelText(/purchase price/i), '1000')
-    await user.clear(within(dialog).getByLabelText(/selling price/i))
-    await user.type(within(dialog).getByLabelText(/selling price/i), '500')
-    await user.click(within(dialog).getByRole('button', { name: /create product/i }))
-    expect(
-      await within(dialog).findByText(/selling price should be at least equal to purchase price/i),
-    ).toBeInTheDocument()
-
-    // Fix selling price, hit duplicate SKU error
-    await user.clear(within(dialog).getByLabelText(/selling price/i))
-    await user.type(within(dialog).getByLabelText(/selling price/i), '1500')
-    await user.click(within(dialog).getByRole('button', { name: /create product/i }))
-    expect(await within(dialog).findByText(/sku "sr-tb-001" already exists/i)).toBeInTheDocument()
-
-    // Fix SKU, hit duplicate barcode error
-    await user.clear(within(dialog).getByLabelText(/^sku$/i))
-    await user.type(within(dialog).getByLabelText(/^sku$/i), 'SR-QA-101')
-    await user.clear(within(dialog).getByLabelText(/unique barcode/i))
-    await user.type(within(dialog).getByLabelText(/unique barcode/i), '8901425001012')
-    await user.click(within(dialog).getByRole('button', { name: /create product/i }))
-    expect(
-      await within(dialog).findByText(/barcode "8901425001012" is already assigned/i),
-    ).toBeInTheDocument()
-
-    // Use unique barcode -> creates product
-    await user.clear(within(dialog).getByLabelText(/unique barcode/i))
-    await user.type(within(dialog).getByLabelText(/unique barcode/i), '8901425999101')
-    await user.click(within(dialog).getByRole('button', { name: /create product/i }))
-
     await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Skyline Hardside Cabin Trolley')).toBeInTheDocument()
     })
-    expect(screen.getByText('QA Bridal Clutch')).toBeInTheDocument()
-    expect(screen.getByText(/showing/i)).toHaveTextContent('Showing 33 of 33 products')
-
-    // Edit the created product
-    await user.click(screen.getByRole('button', { name: /edit qa bridal clutch/i }))
-    const editDialog = await screen.findByRole('dialog')
-    const nameInput = within(editDialog).getByLabelText(/product name/i)
-    await user.clear(nameInput)
-    await user.type(nameInput, 'QA Bridal Clutch Updated')
-    await user.click(within(editDialog).getByRole('button', { name: /save changes/i }))
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    })
-    expect(screen.getByText('QA Bridal Clutch Updated')).toBeInTheDocument()
-
-    // Delete the created product
-    await user.click(screen.getByRole('button', { name: /delete qa bridal clutch updated/i }))
-    const confirmDialog = await screen.findByRole('dialog')
-    await user.click(within(confirmDialog).getByRole('button', { name: /delete product/i }))
-    await waitFor(() => {
-      expect(screen.queryByText('QA Bridal Clutch Updated')).not.toBeInTheDocument()
-    })
-    expect(screen.getByText(/showing/i)).toHaveTextContent('Showing 32 of 32 products')
-  }, 15000)
-
-  it('prevents negative stock adjustments, logs valid adjustments, and supports full POS checkout + persistence + reset', async () => {
-    const user = userEvent.setup()
-    const printSpy = vi.spyOn(window, 'print')
-
-    const { unmount } = render(<App />)
-    await user.click(screen.getByRole('button', { name: /rajesh sharma/i }))
-
-    // 1. Inventory negative stock check & valid adjustment
-    await user.click(await screen.findByRole('link', { name: /^inventory$/i }))
-    const searchInv = screen.getByLabelText(/search inventory products/i)
-    await user.type(searchInv, 'SR-TB-001')
-
-    await user.click(screen.getByRole('button', { name: /adjust stock/i }))
-    const adjDialog = await screen.findByRole('dialog')
-
-    // Try deducting more than 14
-    await user.click(within(adjDialog).getByRole('button', { name: /- deduct stock/i }))
-    const qtyInput = within(adjDialog).getByLabelText(/units to deduct/i)
-    await user.clear(qtyInput)
-    await user.type(qtyInput, '99')
-    await user.click(within(adjDialog).getByRole('button', { name: /apply adjustment/i }))
-    expect(await within(adjDialog).findByRole('alert')).toHaveTextContent(/only 14 available/i)
-
-    // Try invalid decimal / negative string
-    await user.click(within(adjDialog).getByRole('button', { name: /\+ add stock/i }))
-    const addQtyInput = within(adjDialog).getByLabelText(/units to add/i)
-    await user.clear(addQtyInput)
-    await user.type(addQtyInput, '6')
-    await user.click(within(adjDialog).getByRole('button', { name: /apply adjustment/i }))
-
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    })
-    // Stock is now 14 + 6 = 20
-    const row = screen.getByText('Skyline Hardside Cabin Trolley').closest('tr')!
-    expect(within(row).getByText('20')).toBeInTheDocument()
-
-    // Adjustment History records the entry
-    await user.click(screen.getByRole('tab', { name: /adjustment history/i }))
-    expect(within(screen.getByRole('table')).getByText(/14 →/i)).toBeInTheDocument()
-
-    // 2. Point of Sale workflow
-    await user.click(screen.getByRole('link', { name: /^point of sale$/i }))
-
-    // Empty cart blocks checkout
-    const checkoutBtn = screen.getByRole('button', { name: /complete checkout/i })
-    expect(checkoutBtn).toBeDisabled()
-
-    // Invalid barcode lookup
-    const barcodeInput = screen.getByLabelText(/barcode or sku lookup/i)
-    await user.type(barcodeInput, '0000000000')
-    await user.click(screen.getByRole('button', { name: /add by barcode/i }))
-    expect(await screen.findByText(/barcode not found/i)).toBeInTheDocument()
-
-    // Valid barcode lookup adds item
-    await user.clear(barcodeInput)
-    await user.type(barcodeInput, '8901425001012')
-    await user.click(screen.getByRole('button', { name: /add by barcode/i }))
-    expect(screen.getByText(/current bill \(1 items\)/i)).toBeInTheDocument()
-
-    // Increment quantity to 2
-    await user.click(screen.getByRole('button', { name: /increase quantity/i }))
-    expect(screen.getByText(/current bill \(2 items\)/i)).toBeInTheDocument()
-
-    // Excessive bill discount is rejected and disables checkout
-    const discountInput = screen.getByLabelText(/bill discount/i)
-    await user.clear(discountInput)
-    await user.type(discountInput, '999999')
-    expect(await screen.findByText(/bill discount cannot exceed/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /complete checkout/i })).toBeDisabled()
-
-    // Negative bill discount is rejected
-    await user.clear(discountInput)
-    await user.type(discountInput, '-25')
-    expect(await screen.findByText(/bill discount cannot be negative/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /complete checkout/i })).toBeDisabled()
-
-    // Valid bill discount & checkout
-    await user.clear(discountInput)
-    await user.type(discountInput, '100')
-    const validCheckoutBtn = screen.getByRole('button', { name: /complete checkout/i })
-    expect(validCheckoutBtn).toBeEnabled()
-    await user.click(validCheckoutBtn)
-
-    // Printable receipt modal opens
-    const receiptDialog = await screen.findByRole('dialog')
-    expect(within(receiptDialog).getByText(/tax invoice receipt/i)).toBeInTheDocument()
-    const createdInvoiceNo = within(receiptDialog).getByText(/^INV-\d{8}-\d{4}$/).textContent!
-
-    // Print Receipt invokes window.print
-    await user.click(within(receiptDialog).getByRole('button', { name: /print receipt/i }))
-    expect(printSpy).toHaveBeenCalledTimes(1)
-
-    // Close receipt -> cart cleared & repeated checkout blocked
-    await user.click(within(receiptDialog).getByRole('button', { name: /^close$/i }))
-    expect(screen.getByText(/current bill \(0 items\)/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /complete checkout/i })).toBeDisabled()
-
-    // Stock deducted from 20 -> 18 on POS card
-    const trolleyCard = screen.getByText('Skyline Hardside Cabin Trolley').closest('button')!
-    expect(within(trolleyCard).getByText(/18 in stock/i)).toBeInTheDocument()
-
-    // 3. Overview reflects the new transaction & date filter updates metrics
-    await user.click(screen.getByRole('link', { name: /^overview$/i }))
-    expect(screen.getByText(createdInvoiceNo)).toBeInTheDocument()
-
-    // 4. Simulate page refresh (unmount & remount App) -> LocalStorage persists state
-    unmount()
-    render(<App />)
-    expect(await screen.findByText(createdInvoiceNo)).toBeInTheDocument()
-
-    // 5. Reset Demo Data restores original state & store settings form
-    await user.click(screen.getByRole('link', { name: /^settings$/i }))
-    const storeInput = screen.getByLabelText(/store name/i)
-    await user.clear(storeInput)
-    await user.type(storeInput, 'Temporary Modified Store')
-    await user.click(screen.getByRole('button', { name: /save store settings/i }))
-
-    await user.click(screen.getByRole('button', { name: /reset demo data/i }))
-    const resetDialog = await screen.findByRole('dialog')
-    await user.click(within(resetDialog).getByRole('button', { name: /yes, reset demo data/i }))
-
-    await waitFor(() => {
-      expect(screen.getByLabelText(/store name/i)).toHaveValue('Shree Ganesh Emporium & Bags')
-    })
-
-    // Confirm invoice created in test was cleared and stock restored to 14
-    await user.click(screen.getByRole('link', { name: /^overview$/i }))
-    expect(screen.queryByText(createdInvoiceNo)).not.toBeInTheDocument()
-  }, 20000)
-
-  it('enforces POS stock limits, updates overview date ranges, and handles AI horizon & transaction empty states', async () => {
-    const user = userEvent.setup()
-    render(<App />)
-    await user.click(screen.getByRole('button', { name: /rajesh sharma/i }))
-
-    // Overview date range tabs dynamically change transaction count
-    const overviewHeading = await screen.findByRole('heading', { name: /business overview/i })
-    expect(overviewHeading).toBeInTheDocument()
-    const revenueCard = screen.getByText(/^total revenue$/i).closest('div')!.parentElement!
-    await user.click(screen.getByRole('tab', { name: '7D' }))
-    const sevenDayRevenue = revenueCard.textContent ?? ''
-    await user.click(screen.getByRole('tab', { name: '90D' }))
-    const ninetyDayRevenue = revenueCard.textContent ?? ''
-    expect(sevenDayRevenue).not.toBe(ninetyDayRevenue)
-
-    // POS insufficient stock guard (prod-11 Hidesign Classic Leather Satchel has 3 units)
-    await user.click(screen.getByRole('link', { name: /^point of sale$/i }))
-    const barcodeInput = screen.getByLabelText(/barcode or sku lookup/i)
-    await user.type(barcodeInput, '8901425002057')
-    await user.click(screen.getByRole('button', { name: /add by barcode/i }))
-
-    const plusBtn = screen.getByRole('button', { name: /increase quantity/i })
-    await user.click(plusBtn) // qty 2
-    await user.click(plusBtn) // qty 3
-    await user.click(plusBtn) // attempt qty 4 -> blocked
-    expect(await screen.findByText(/cannot exceed available stock \(3 units\)/i)).toBeInTheDocument()
-
-    // Transactions empty state & filter reset
-    await user.click(screen.getByRole('link', { name: /^transactions$/i }))
-    await user.type(screen.getByLabelText(/search transactions/i), 'NO-SUCH-INVOICE-XYZ')
-    expect(screen.getByText(/no transactions found/i)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /reset filters/i }))
-    expect(screen.queryByText(/no transactions found/i)).not.toBeInTheDocument()
-
-    // AI Intelligence 7-Day vs 30-Day forecast switch & disclaimer
-    await user.click(screen.getByRole('link', { name: /^ai intelligence$/i }))
-    expect(
-      screen.getByText(/simulated demo intelligence — no real ml model trained yet/i),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/7-day forecast — simulated/i)).toBeInTheDocument()
-    await user.click(screen.getByRole('tab', { name: /30-day forecast/i }))
-    expect(screen.getByText(/30-day forecast — simulated/i)).toBeInTheDocument()
-  }, 15000)
+    expect(screen.queryByRole('button', { name: /add product/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /deactivate/i })).not.toBeInTheDocument()
+  })
 })

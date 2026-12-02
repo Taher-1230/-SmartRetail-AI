@@ -1,45 +1,55 @@
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { Info, ShieldAlert, Store, UserCheck } from 'lucide-react'
+import { Info, Loader2, Lock, Store } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input, Label } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { useApp } from '@/hooks/useApp'
-import { DEMO_ACCOUNTS } from '@/services/authService'
-import type { DemoUser } from '@/types'
 
 export function LoginPage() {
-  const { user, signInDemo } = useApp()
+  const { user, isBootstrapping, signIn } = useApp()
   const navigate = useNavigate()
-  const [email, setEmail] = useState('owner@smartretail.demo')
-  const [role, setRole] = useState<DemoUser['role']>('Store Owner')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  if (isBootstrapping) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-slate-600">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
+          Checking session...
+        </div>
+      </div>
+    )
+  }
 
   if (user) {
     return <Navigate to="/" replace />
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!email.trim() || !email.includes('@')) {
-      setError('Enter any valid-looking demo email address to continue.')
+      setError('Please enter a valid email address.')
       return
     }
-    setError('')
-    signInDemo(email, role)
-    navigate('/')
-  }
+    if (!password) {
+      setError('Please enter your password.')
+      return
+    }
 
-  const handleQuickLogin = (account: DemoUser) => {
-    signInDemo(account.email, account.role)
+    setError('')
+    setIsSubmitting(true)
+    const res = await signIn(email, password)
+    setIsSubmitting(false)
+
+    if (!res.ok) {
+      setError(res.error ?? 'Authentication failed.')
+      return
+    }
     navigate('/')
   }
 
@@ -58,97 +68,76 @@ export function LoginPage() {
           </div>
         </div>
 
-        {/* Explicit Demo Auth Notice */}
-        <div
-          role="note"
-          className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900"
-        >
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-          <div>
-            <p className="font-semibold">Demo Authentication Only (Day 1 Frontend)</p>
-            <p className="mt-0.5 leading-relaxed text-amber-800">
-              No password verification or production security is active. Session state is stored
-              locally in your browser for demonstration purposes.
-            </p>
-          </div>
-        </div>
-
         <Card>
           <CardHeader className="border-b border-slate-100 pb-4">
             <div className="flex items-center justify-between">
               <CardTitle>Sign in to Store Workspace</CardTitle>
-              <Badge variant="secondary">Demo Mode</Badge>
+              <Badge variant="default" className="gap-1">
+                <Lock className="h-3 w-3" />
+                JWT Auth
+              </Badge>
             </div>
             <CardDescription>
-              Use the demo form below or select a preconfigured store role.
+              Sign in with your store administrator or employee credentials.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5 pt-5">
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="demo-email">Demo Email</Label>
+                <Label htmlFor="login-email">Email Address</Label>
                 <Input
-                  id="demo-email"
+                  id="login-email"
                   type="email"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="owner@smartretail.demo"
+                  placeholder="name@store.com"
                   required
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="demo-role">Demo Role</Label>
-                <Select
-                  value={role}
-                  onValueChange={(val) => setRole(val as DemoUser['role'])}
-                >
-                  <SelectTrigger id="demo-role">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Store Owner">Store Owner</SelectItem>
-                    <SelectItem value="Store Manager">Store Manager</SelectItem>
-                    <SelectItem value="POS Cashier">POS Cashier</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="login-password">Password</Label>
+                <Input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  required
+                />
               </div>
 
               {error && (
-                <p className="text-xs font-medium text-red-600" role="alert">
+                <p
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+                  role="alert"
+                >
                   {error}
                 </p>
               )}
 
-              <Button type="submit" className="w-full">
-                Enter Demo Workspace
+              <Button type="submit" className="w-full" disabled={isSubmitting}>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Signing In...
+                  </>
+                ) : (
+                  'Sign In'
+                )}
               </Button>
             </form>
 
-            <div className="border-t border-slate-100 pt-4">
-              <div className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                <Info className="h-3.5 w-3.5 text-slate-400" />
-                Quick One-Click Demo Personas
-              </div>
-              <div className="grid gap-2">
-                {DEMO_ACCOUNTS.map((account) => (
-                  <button
-                    key={account.id}
-                    type="button"
-                    onClick={() => handleQuickLogin(account)}
-                    className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2 text-left transition-colors hover:border-[#059669]/50 hover:bg-emerald-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                  >
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900">{account.name}</p>
-                      <p className="text-[11px] text-slate-500">{account.email}</p>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[#059669]">
-                      <UserCheck className="h-3.5 w-3.5" />
-                      {account.role}
-                    </span>
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <p className="leading-relaxed">
+                Initial store admin accounts are provisioned via{' '}
+                <code className="font-mono text-slate-800">backend/scripts/create_admin.py</code>.
+                Session tokens are stored in secure <code className="font-mono">HttpOnly</code>{' '}
+                cookies rather than <code className="font-mono">localStorage</code>.
+              </p>
             </div>
           </CardContent>
         </Card>

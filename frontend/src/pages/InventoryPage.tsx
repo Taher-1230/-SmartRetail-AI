@@ -28,20 +28,17 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useApp } from '@/hooks/useApp'
 import { useToast } from '@/hooks/useToast'
-import { inventoryService } from '@/services/inventoryService'
 import type { Product } from '@/types'
 import { getStockStatus } from '@/utils/calculations'
 import { formatIndianDateTime, formatIndianNumber, formatINR } from '@/utils/formatters'
 
 export function InventoryPage() {
-  const { products, stockAdjustments, adjustProductStock } = useApp()
+  const { products, stockAdjustments, inventorySummary, adjustProductStock } = useApp()
   const { showToast } = useToast()
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'low_stock' | 'out_of_stock'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [adjustTarget, setAdjustTarget] = useState<Product | null>(null)
-
-  const summary = useMemo(() => inventoryService.getSummary(products), [products])
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -59,8 +56,12 @@ export function InventoryPage() {
       .sort((a, b) => a.stockQuantity - b.stockQuantity)
   }, [products, statusFilter, searchQuery])
 
-  const handleConfirmAdjustment = (productId: string, quantityChange: number, reason: string) => {
-    const res = adjustProductStock(productId, quantityChange, reason)
+  const handleConfirmAdjustment = async (
+    productId: string,
+    quantityChange: number,
+    reason: string,
+  ) => {
+    const res = await adjustProductStock(productId, quantityChange, reason)
     if (res.ok && res.data) {
       showToast({
         variant: 'success',
@@ -75,35 +76,35 @@ export function InventoryPage() {
     <div className="space-y-6">
       <PageHeader
         title="Inventory Management"
-        description="Monitor stock valuation, resolve low-stock bottlenecks, and maintain audit-tracked stock adjustments."
+        description="Monitor stock valuation, resolve low-stock bottlenecks, and maintain database-tracked stock movements."
       />
 
       {/* Valuation & Health KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           title="Available Stock Units"
-          value={formatIndianNumber(summary.totalUnits)}
+          value={formatIndianNumber(inventorySummary.totalUnits)}
           subtitle={`Across ${products.length} active SKUs`}
           icon={Boxes}
           tone="navy"
         />
         <KpiCard
           title="Inventory Value (Cost)"
-          value={formatINR(summary.costValue)}
-          subtitle={`Retail value ${formatINR(summary.retailValue)}`}
+          value={formatINR(inventorySummary.costValue)}
+          subtitle={`Retail value ${formatINR(inventorySummary.retailValue)}`}
           icon={IndianRupee}
           tone="emerald"
         />
         <KpiCard
           title="Low-Stock Items"
-          value={String(summary.lowStockCount)}
+          value={String(inventorySummary.lowStockCount)}
           subtitle="At or below reorder threshold"
           icon={AlertTriangle}
           tone="amber"
         />
         <KpiCard
           title="Out-of-Stock Items"
-          value={String(summary.outOfStockCount)}
+          value={String(inventorySummary.outOfStockCount)}
           subtitle="Unavailable in POS checkout"
           icon={PackageX}
           tone="red"
@@ -115,7 +116,7 @@ export function InventoryPage() {
           <TabsList>
             <TabsTrigger value="levels">Stock Levels ({products.length})</TabsTrigger>
             <TabsTrigger value="history">
-              Adjustment History ({stockAdjustments.length})
+              Stock Movements ({stockAdjustments.length})
             </TabsTrigger>
           </TabsList>
 
@@ -132,14 +133,14 @@ export function InventoryPage() {
               variant={statusFilter === 'low_stock' ? 'default' : 'outline'}
               onClick={() => setStatusFilter('low_stock')}
             >
-              Low Stock ({summary.lowStockCount})
+              Low Stock ({inventorySummary.lowStockCount})
             </Button>
             <Button
               size="sm"
               variant={statusFilter === 'out_of_stock' ? 'destructive' : 'outline'}
               onClick={() => setStatusFilter('out_of_stock')}
             >
-              Out of Stock ({summary.outOfStockCount})
+              Out of Stock ({inventorySummary.outOfStockCount})
             </Button>
           </div>
         </div>
@@ -150,7 +151,7 @@ export function InventoryPage() {
               <div>
                 <CardTitle>Live Stock & Valuation Ledger</CardTitle>
                 <CardDescription>
-                  Negative stock is blocked automatically during adjustments and POS billing.
+                  Negative stock is blocked at both API validation and PostgreSQL CHECK constraint levels.
                 </CardDescription>
               </div>
               <div className="relative sm:w-64">
@@ -242,9 +243,9 @@ export function InventoryPage() {
         <TabsContent value="history">
           <Card className="min-w-0 overflow-hidden">
             <CardHeader className="border-b border-slate-100 pb-4">
-              <CardTitle>Stock Adjustment Audit Log</CardTitle>
+              <CardTitle>Stock Movement Audit Log</CardTitle>
               <CardDescription>
-                Every manual addition or write-off is recorded with reason and timestamp.
+                Every sale deduction, manual addition, and write-off recorded with timestamp and actor.
               </CardDescription>
             </CardHeader>
 
@@ -252,8 +253,8 @@ export function InventoryPage() {
               <div className="p-6">
                 <EmptyState
                   icon={History}
-                  title="No stock adjustments recorded"
-                  description="Manual stock additions or write-offs will appear here with timestamps and reasons."
+                  title="No stock movements recorded"
+                  description="POS sales and manual stock adjustments will appear here with timestamps and reasons."
                 />
               </div>
             ) : (
@@ -262,6 +263,7 @@ export function InventoryPage() {
                   <TableRow>
                     <TableHead>Timestamp</TableHead>
                     <TableHead>Product</TableHead>
+                    <TableHead>Type</TableHead>
                     <TableHead className="text-right">Change</TableHead>
                     <TableHead className="text-right">Resulting Stock</TableHead>
                     <TableHead>Reason</TableHead>
@@ -277,6 +279,11 @@ export function InventoryPage() {
                       <TableCell>
                         <p className="font-medium text-slate-900">{adj.productName}</p>
                         <p className="font-mono text-xs text-slate-500">{adj.sku}</p>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge variant="outline" className="text-[10px]">
+                          {adj.movementType}
+                        </Badge>
                       </TableCell>
                       <TableCell className="tabular-nums whitespace-nowrap text-right">
                         <Badge variant={adj.quantityChange > 0 ? 'default' : 'destructive'}>

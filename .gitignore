@@ -11,12 +11,16 @@ build/
 .env
 .env.local
 .env.*.local
+backend/.env
+backend/.env.*
+!backend/.env.example
 
 # Python / Backend / ML
 __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+backend/.venv/
 venv/
 *.egg-info/
 .pytest_cache/

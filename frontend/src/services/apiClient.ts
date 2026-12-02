@@ -20,13 +20,19 @@ type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 interface RequestOptions {
   method?: HttpMethod
   body?: unknown
-  token?: string
+  headers?: Record<string, string>
   signal?: AbortSignal
 }
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
 /**
- * Shared HTTP client reserved for Day 2 FastAPI integration.
- * Day 1 operates in mock mode (`envConfig.dataMode === 'mock'`) without making network calls.
+ * Centralized HTTP client for FastAPI backend calls.
+ * Uses HttpOnly cookie credentials (`credentials: 'include'`) and never falls back to mock data.
  */
 export const apiClient = {
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -35,20 +41,27 @@ export const apiClient = {
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      ...options.headers,
     }
     if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json'
     }
-    if (options.token) {
-      headers.Authorization = `Bearer ${options.token}`
-    }
 
-    const response = await fetch(url, {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      signal: options.signal,
-    })
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method: options.method ?? 'GET',
+        headers,
+        credentials: 'include',
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        signal: options.signal,
+      })
+    } catch {
+      throw new ApiClientError(0, {
+        detail: `Cannot reach SmartRetail API at ${envConfig.apiBaseUrl}. Ensure the backend server is running.`,
+        code: 'NETWORK_ERROR',
+      })
+    }
 
     if (!response.ok) {
       let errorPayload: ApiErrorResponse = {
@@ -58,8 +71,13 @@ export const apiClient = {
       try {
         errorPayload = (await response.json()) as ApiErrorResponse
       } catch {
-        // Fallback to generic HTTP_ERROR when response body is non-JSON
+        // Non-JSON error body
       }
+
+      if (response.status === 401 && normalizedPath !== '/api/auth/login') {
+        unauthorizedHandler?.()
+      }
+
       throw new ApiClientError(response.status, errorPayload)
     }
 
@@ -69,23 +87,23 @@ export const apiClient = {
     return (await response.json()) as T
   },
 
-  get<T>(path: string, token?: string, signal?: AbortSignal): Promise<T> {
-    return this.request<T>(path, { method: 'GET', token, signal })
+  get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>(path, { method: 'GET', signal })
   },
 
-  post<T>(path: string, body: unknown, token?: string): Promise<T> {
-    return this.request<T>(path, { method: 'POST', body, token })
+  post<T>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+    return this.request<T>(path, { method: 'POST', body, headers })
   },
 
-  patch<T>(path: string, body: unknown, token?: string): Promise<T> {
-    return this.request<T>(path, { method: 'PATCH', body, token })
+  patch<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>(path, { method: 'PATCH', body })
   },
 
-  put<T>(path: string, body: unknown, token?: string): Promise<T> {
-    return this.request<T>(path, { method: 'PUT', body, token })
+  put<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>(path, { method: 'PUT', body })
   },
 
-  delete<T>(path: string, token?: string): Promise<T> {
-    return this.request<T>(path, { method: 'DELETE', token })
+  delete<T = void>(path: string): Promise<T> {
+    return this.request<T>(path, { method: 'DELETE' })
   },
 }
