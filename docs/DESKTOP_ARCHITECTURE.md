@@ -101,3 +101,11 @@ When `sys.frozen` is true (packaged `.exe`) or `SMARTRETAIL_IGNORE_DOTENV=1` is 
 2. Renderer sends a **typed structured payload** (`invoice` with shop/tax/item/total fields, or `barcode_labels` with SKU/name/price/barcode/size) through `window.smartretailDesktop.printDocument` / `saveDocumentPdf`.
 3. `printer-manager.ts` validates the payload with `zod`, escapes all HTML text nodes, renders deterministic **Code 128B SVG** bars in Node (`desktop/src/code128.ts`) when printing barcode labels, builds an isolated document HTML string in Main Process (`sandbox: true` hidden offscreen `BrowserWindow`), waits `did-finish-load`, and either prints to the selected printer (respecting `silentPrintEnabled` which defaults to `false`) or exports to PDF via native `dialog.showSaveDialog` + `webContents.printToPDF(...)`.
 4. The hidden print window is destroyed in a `finally` block so background memory never leaks.
+
+## Day 5 stabilization in 0.2.2
+
+The Windows package uses Electron 45. Main routes restore operations through a trusted, launch-token-protected backend endpoint. The main window and top frame are checked before privileged restore IPC. The renderer receives neither the desktop launch token nor the single-use restore permit. Main reads the HTTP-only session cookie from its dedicated Chromium partition and invokes a maintenance backend only after graceful server exit.
+
+Initialized stores require a current administrator. Missing or corrupt ledgers use separately rate-limited backup administrator authentication. The CLI consumes a permit bound to the active launch, workspace, path, and verified bytes under the OS ledger lock. Lifecycle operations serialize restore with environment switching and backend restart. A new ledger session epoch invalidates JWTs across both HTTP and native restores.
+
+See the [current restore workflow](BACKUP_RESTORE_GUIDE.md) and [verification report](DAY5_TEST_REPORT.md).

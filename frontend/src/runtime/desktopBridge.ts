@@ -2,8 +2,8 @@ export interface DesktopPrinterInfo {
   name: string
   displayName: string
   description: string
-  isDefault: boolean
-  status: number
+  isDefault?: boolean
+  status?: number
 }
 
 export type DesktopActiveEnvironment = 'production' | 'demo'
@@ -98,6 +98,7 @@ interface RawDesktopBridge {
     candidateToken?: string
     confirmPhrase: 'RESTORE'
     allowDifferentInstance?: boolean
+    recoveryCredentials?: { email: string; password: string }
   }) => Promise<DesktopExclusiveRestoreResult>
   listPrinters?: () => Promise<DesktopPrinterInfo[]>
   updatePrinterPreferences?: (prefs: {
@@ -167,6 +168,7 @@ export const desktopBridge = {
     candidateToken?: string
     confirmPhrase: 'RESTORE'
     allowDifferentInstance?: boolean
+    recoveryCredentials?: { email: string; password: string }
   }): Promise<DesktopExclusiveRestoreResult> {
     if (!window.smartretailDesktop?.restoreBackupExclusive) {
       return {

@@ -94,3 +94,11 @@ The script writes to `frontend/dist/`, `backend/dist/smartretail-backend/`, `des
 - Check the current branch, status, upstream, and recent history before making changes. Preserve the user's edits and keep commits scoped. Use a `codex/` prefix for newly created branches unless the user names a different branch.
 - Keep local environment files, passwords, JWTs, recovery codes, database and journal files, backups, AppData, and installer binaries out of Git. Keep template values in `.env.example` files. Audit the proposed commit and reachable history for sensitive paths and content without printing secret values.
 - Record test counts, warnings, and acceptance gaps. Confirm the remote base, ensure the required checks pass, and resolve release-blocking data safety and security findings before merging. Push the agreed target branch via a normal non-force push. Verify the remote commit and a clean worktree after the merge.
+
+### Managed ledger restore
+
+The desktop backend owns `data/ledger.lock` before initializing or opening a managed ledger. HTTP restores must close their tracked authorization session before claiming the maintenance gate. Native restores use a graceful backend exit and a single-use backend permit bound to the launch, environment, selected file, and checksum. The offline recovery route requires administrator credentials from a verified backup. A valid current store can only receive its own ledger.
+
+Keep the restore progress file, candidate, and safety snapshot consistent across crashes. Use SQLite to checkpoint WAL and leave uncertain sidecars in place. Compare durable digests before reconciling any interrupted swap. Rotate the persisted session epoch before replacing the database. The [restore state machine](docs/BACKUP_RESTORE_GUIDE.md) documents the ordering.
+
+For live PostgreSQL parity, use `backend/tests/test_postgresql_sqlite_parity.py` with `SMARTRETAIL_PARITY_PG_URL` set to a dedicated loopback database created solely for the test. The database name must match `smartretail_parity_<12 hex digits>` and the role must be `smartretail_test`. The suite checks a generated schema and compares exact Decimal totals. Use the [Day 5 report](docs/DAY5_TEST_REPORT.md) for packaged verification.

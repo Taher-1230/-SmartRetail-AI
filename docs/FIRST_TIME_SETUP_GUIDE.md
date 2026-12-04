@@ -48,3 +48,7 @@ Authenticated Administrators can also change passwords or manually rotate their 
 - **Demo Mode (`demo`):** Uses `%LOCALAPPDATA%\SmartRetail\app\demo\data\smartretail_demo.db`.
 - **Visual Guardrail:** Demo Mode displays a persistent amber **Demo Mode — Isolated Sample Database** banner at the top of the workspace so sample practice bills can never be mistaken for real counter sales.
 - **Switching:** Click **Switch to Real Store / Try Demo Mode** in Settings, Login, or the top banner. Electron stops the local backend, clears auth cookies, switches `active-env.json`, and restarts cleanly with isolated data and DPAPI keys.
+
+## Restoring a store in version 0.2.2
+
+To import an existing store into an unused workspace, verify a standalone backup, enter the administrator email and password that were valid when the snapshot was created, and type `RESTORE`. A previously initialized workspace also checks the backup's ledger identity. See the [backup and recovery guide](BACKUP_RESTORE_GUIDE.md).

@@ -1,4 +1,6 @@
-"""Consistent SQLite Online Backup API snapshots, integrity/checksum verification & staged atomic restore."""
+"""Consistent SQLite Online Backup API snapshots and detached backup verification."""
+
+from contextlib import contextmanager
 
 from datetime import datetime, timezone
 import hashlib
@@ -8,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import tempfile
 import uuid
 
 from sqlalchemy import select
@@ -16,9 +19,6 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import (
     check_sqlite_integrity,
-    enter_maintenance_mode,
-    exit_maintenance_mode,
-    reset_engine,
     resolve_effective_database_url,
     resolve_sqlite_db_path_from_url,
     run_in_write_transaction,
@@ -27,44 +27,25 @@ from app.models import StoreSetting
 from app.schemas.setup_backup import (
     BackupListResponse,
     BackupRecordRead,
-    BackupRestoreResponse,
     BackupVerifyResponse,
     RecoverableBackupSummary,
 )
-from app.services.sqlite_bootstrap import (
+from app.services.sqlite_ledger import (
     EXPECTED_HEAD_REVISION,
-    _run_alembic_upgrade_sqlite,
+    IncompatibleLedger,
+    collect_record_counts,
+    inspect_ledger,
+    sqlite_sidecars,
 )
 from app.utils.app_paths import (
     AppDataPaths,
     check_disk_space_bytes,
     resolve_app_data_paths,
     try_restrict_windows_acl,
-    write_db_state,
 )
 from app.utils.errors import ApiError
 
 logger = logging.getLogger(__name__)
-
-REQUIRED_TABLES = frozenset(
-    {
-        "alembic_version",
-        "users",
-        "categories",
-        "products",
-        "sales",
-        "sale_items",
-        "stock_movements",
-        "store_settings",
-        "document_counters",
-        "suppliers",
-        "purchases",
-        "purchase_items",
-        "sales_returns",
-        "return_items",
-    }
-)
-
 
 def compute_file_sha256(file_path: Path) -> str:
     hasher = hashlib.sha256()
@@ -75,26 +56,6 @@ def compute_file_sha256(file_path: Path) -> str:
                 break
             hasher.update(chunk)
     return hasher.hexdigest()
-
-
-def _collect_sqlite_record_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for tbl in (
-        "users",
-        "categories",
-        "products",
-        "sales",
-        "sale_items",
-        "purchases",
-        "purchase_items",
-        "sales_returns",
-        "return_items",
-        "stock_movements",
-        "document_counters",
-        "store_settings",
-    ):
-        counts[tbl] = int(conn.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0])
-    return counts
 
 
 def _resolve_active_paths_and_db(db: Session | None = None) -> tuple[AppDataPaths, Path]:
@@ -187,7 +148,7 @@ def create_sqlite_backup_snapshot(
             "SELECT db_instance_id, setup_mode FROM store_settings WHERE singleton_key = 1"
         ).fetchone()
         db_instance_id = str(store_row[0]) if store_row and store_row[0] else None
-        record_counts = _collect_sqlite_record_counts(snap_conn)
+        record_counts = collect_record_counts(snap_conn)
     finally:
         snap_conn.close()
 
@@ -324,6 +285,48 @@ def list_recoverable_summaries(paths: AppDataPaths) -> list[RecoverableBackupSum
     ]
 
 
+@contextmanager
+def stage_backup(backup_file: Path, staging_dir: Path, expected_environment: str):
+    """Copy once and validate the same detached bytes that a restore may install."""
+    if not backup_file.is_file():
+        raise ApiError(400, "Backup file was not found.", "BACKUP_VALIDATION_FAILED")
+    if sqlite_sidecars(backup_file):
+        raise ApiError(400, "Select a standalone SmartRetail snapshot.", "BACKUP_VALIDATION_FAILED")
+    if not check_disk_space_bytes(staging_dir, required_bytes=backup_file.stat().st_size * 2)[0]:
+        raise ApiError(507, "Insufficient space to stage this backup.", "INSUFFICIENT_DISK_SPACE")
+    with tempfile.TemporaryDirectory(dir=staging_dir, prefix="verify-") as staging:
+        staged = Path(staging) / "candidate.db"
+        try:
+            with backup_file.open("rb") as source, staged.open("xb") as destination:
+                shutil.copyfileobj(source, destination)
+                destination.flush()
+                os.fsync(destination.fileno())
+            if sqlite_sidecars(backup_file):
+                raise IncompatibleLedger("Backup source is in use. Select a standalone snapshot.")
+            digest = compute_file_sha256(staged)
+            metadata = {}
+            sidecar = _meta_path_for(backup_file)
+            if sidecar.exists():
+                with sidecar.open("rb") as contents:
+                    metadata = json.loads(contents.read(256 * 1024 + 1))
+                if not isinstance(metadata, dict) or metadata.get("sha256") != digest:
+                    raise IncompatibleLedger("SHA-256 checksum mismatch against backup metadata.")
+                if metadata.get("environment") != expected_environment:
+                    raise IncompatibleLedger("Environment mismatch between workspace and backup metadata.")
+            ledger = inspect_ledger(staged, immutable=True)
+            if ledger.environment != expected_environment:
+                raise IncompatibleLedger(f"Backup belongs to the {ledger.environment} environment.")
+            if not ledger.initialized or not ledger.has_admin:
+                raise IncompatibleLedger("Backup must contain an initialized store with an active administrator.")
+            if metadata.get("dbInstanceId"):
+                if uuid.UUID(str(metadata["dbInstanceId"])) != uuid.UUID(ledger.instance_id):
+                    raise IncompatibleLedger("Backup database identity differs from its metadata.")
+        except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+            detail = str(exc) if isinstance(exc, IncompatibleLedger) else "Backup could not be read as a valid SmartRetail ledger."
+            raise ApiError(400, detail, "BACKUP_VALIDATION_FAILED") from exc
+        yield staged, digest, ledger
+
+
 def verify_backup_candidate(
     *,
     backup_file: Path,
@@ -331,262 +334,19 @@ def verify_backup_candidate(
     expected_environment: str,
     expected_db_instance_id: str | None = None,
 ) -> BackupVerifyResponse:
-    """Copy backup into staging, validate header, checksum, SQLite integrity, schema, and environment."""
-    errors: list[str] = []
-    if not backup_file.exists() or not backup_file.is_file():
-        return BackupVerifyResponse(
-            valid=False,
-            sha256="",
-            errors=[f"Backup file not found: {backup_file}"],
-        )
-
-    sha = compute_file_sha256(backup_file)
-    meta_file = _meta_path_for(backup_file)
-    if meta_file.exists():
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            if meta.get("sha256") and meta["sha256"] != sha:
-                errors.append("SHA-256 checksum mismatch against backup metadata; file may be corrupted or modified.")
-            if meta.get("environment") and meta["environment"] != expected_environment:
-                errors.append(
-                    f"Environment mismatch: backup is '{meta['environment']}' but active workspace is '{expected_environment}'."
-                )
-        except Exception as exc:
-            errors.append(f"Corrupt backup metadata file: {exc}")
-
-    # Quick SQLite magic header check before staging
-    with backup_file.open("rb") as fh:
-        header = fh.read(16)
-    if header != b"SQLite format 3\x00":
-        return BackupVerifyResponse(
-            valid=False,
-            sha256=sha,
-            errors=errors + ["Invalid file format: not a valid SQLite 3 database."],
-        )
-
-    staging_dir.mkdir(parents=True, exist_ok=True)
-    staged = staging_dir / f"verify-{uuid.uuid4().hex}.db"
     try:
-        shutil.copy2(backup_file, staged)
-        ok_int, int_errs = check_sqlite_integrity(staged)
-        if not ok_int:
-            return BackupVerifyResponse(valid=False, sha256=sha, errors=errors + int_errs)
-
-        conn = sqlite3.connect(str(staged), timeout=5.0)
-        try:
-            tables = {
-                str(r[0])
-                for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()
-            }
-            missing = sorted(REQUIRED_TABLES - tables)
-            if missing:
-                errors.append(f"Incompatible database schema; missing tables: {', '.join(missing)}.")
-                return BackupVerifyResponse(valid=False, sha256=sha, errors=errors)
-
-            rev_row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
-            schema_ver = str(rev_row[0]) if rev_row else None
-            store_row = conn.execute(
-                "SELECT setup_mode, db_instance_id, setup_completed FROM store_settings WHERE singleton_key = 1"
-            ).fetchone()
-            if not store_row:
-                errors.append("Backup is missing store_settings record.")
-                return BackupVerifyResponse(valid=False, sha256=sha, schema_version=schema_ver, errors=errors)
-
-            setup_mode = str(store_row[0] or "PRODUCTION")
-            backup_env = "demo" if setup_mode == "DEMO" else "production"
-            backup_inst_id = str(store_row[1]) if store_row[1] else None
-
-            if backup_env != expected_environment:
-                errors.append(
-                    f"Cross-environment restore blocked: backup belongs to {backup_env} mode."
-                )
-
-            counts = _collect_sqlite_record_counts(conn)
-        finally:
-            conn.close()
-
-        same_instance = bool(
-            expected_db_instance_id
-            and backup_inst_id
-            and expected_db_instance_id.replace("-", "").lower()
-            == backup_inst_id.replace("-", "").lower()
-        )
-        return BackupVerifyResponse(
-            valid=len(errors) == 0,
-            environment=backup_env,
-            schema_version=schema_ver,
-            db_instance_id=backup_inst_id,
-            same_database_instance=same_instance,
-            sha256=sha,
-            record_counts=counts,
-            errors=errors,
-        )
-    finally:
-        staged.unlink(missing_ok=True)
-
-
-def execute_staged_atomic_restore(
-    *,
-    target_db: Path,
-    backup_file: Path,
-    paths: AppDataPaths,
-    expected_environment: str,
-    allow_different_instance: bool = False,
-    expected_db_instance_id: str | None = None,
-    invalidate_sessions: bool = True,
-) -> BackupRestoreResponse:
-    """Restore a validated backup atomically with maintenance lock, pre-restore snapshot & crash recovery."""
-    verified = verify_backup_candidate(
-        backup_file=backup_file,
-        staging_dir=paths.staging,
-        expected_environment=expected_environment,
-        expected_db_instance_id=expected_db_instance_id,
-    )
-    if not verified.valid:
-        raise ApiError(400, "; ".join(verified.errors), "BACKUP_VALIDATION_FAILED")
-
-    if (
-        expected_db_instance_id
-        and not verified.same_database_instance
-        and not allow_different_instance
-    ):
-        raise ApiError(
-            409,
-            "Backup originates from a different database instance/store ledger. Confirm cross-instance restore explicitly.",
-            "DIFFERENT_DATABASE_INSTANCE",
-        )
-
-    # 1. Enter maintenance state & close active engine connections cleanly
-    drained = enter_maintenance_mode(drain_timeout_seconds=5.0)
-    if not drained:
-        exit_maintenance_mode()
-        raise ApiError(503, "Database operations are still draining; try restore again.", "DRAIN_TIMEOUT")
-
-    safety_path = ""
-    restore_marker = paths.config / "restore-pending.json"
-    staged_new = target_db.with_suffix(".db.restoring")
-    bak_existing = target_db.with_suffix(".db.bak")
-
-    try:
-        reset_engine()
-
-        # 2. Take pre-restore safety backup of current DB if present and readable
-        if target_db.exists():
-            try:
-                ok_cur, _ = check_sqlite_integrity(target_db)
-                if ok_cur:
-                    safety_rec = create_sqlite_backup_snapshot(
-                        source_db=target_db,
-                        backups_dir=paths.backups,
-                        environment=expected_environment,
-                        trigger_type="PRE_RESTORE",
-                    )
-                    safety_path = safety_rec.file_path
-                else:
-                    # Preserve corrupted file untouched as safety artifact
-                    corrupt_copy = paths.backups / f"corrupt-pre-restore-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.db"
-                    shutil.copy2(target_db, corrupt_copy)
-                    safety_path = str(corrupt_copy)
-            except Exception as exc:
-                raise ApiError(
-                    500,
-                    f"Failed to create mandatory pre-restore safety backup: {exc}",
-                    "PRE_RESTORE_BACKUP_FAILED",
-                ) from exc
-
-        # 3. Copy validated backup into clean standalone staged file via Online Backup API (no WAL/SHM needed)
-        if staged_new.exists():
-            staged_new.unlink()
-        src_conn = sqlite3.connect(str(backup_file), timeout=10.0)
-        dst_conn = sqlite3.connect(str(staged_new), timeout=10.0)
-        try:
-            src_conn.backup(dst_conn)
-            dst_conn.commit()
-        finally:
-            dst_conn.close()
-            src_conn.close()
-
-        # Upgrade schema cleanly on staged file if restoring an older compatible version
-        _run_alembic_upgrade_sqlite(staged_new, "head")
-
-        # Invalidate all restored JWT sessions immediately on restored DB
-        if invalidate_sessions:
-            inv_conn = sqlite3.connect(str(staged_new), timeout=5.0)
-            try:
-                inv_conn.execute("UPDATE users SET token_version = token_version + 1")
-                inv_conn.commit()
-            finally:
-                inv_conn.close()
-
-        ok_staged, errs_staged = check_sqlite_integrity(staged_new)
-        if not ok_staged:
-            raise ApiError(500, f"Staged restore validation failed: {'; '.join(errs_staged)}", "RESTORE_CORRUPT")
-
-        # 4. Write crash-recovery marker BEFORE replacing active DB
-        restore_marker.write_text(
-            json.dumps(
-                {
-                    "startedAt": datetime.now(timezone.utc).isoformat(),
-                    "targetDb": str(target_db),
-                    "safetyBackupPath": safety_path,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-
-        # Remove target's WAL/SHM sidecars ONLY while engine is disposed & maintenance lock active
-        if target_db.exists():
-            if bak_existing.exists():
-                bak_existing.unlink()
-            os.replace(target_db, bak_existing)
-        for sidecar in (Path(f"{target_db}-wal"), Path(f"{target_db}-shm")):
-            sidecar.unlink(missing_ok=True)
-
-        os.replace(staged_new, target_db)
-        restore_marker.unlink(missing_ok=True)
-        bak_existing.unlink(missing_ok=True)
-
-        # Reconcile db-state.json sentinel & extract final record counts
-        final_conn = sqlite3.connect(str(target_db), timeout=5.0)
-        try:
-            rev = final_conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
-            st = final_conn.execute(
-                "SELECT db_instance_id, setup_completed FROM store_settings WHERE singleton_key = 1"
-            ).fetchone()
-            counts = _collect_sqlite_record_counts(final_conn)
-        finally:
-            final_conn.close()
-
-        write_db_state(
-            paths,
-            initialized=bool(st and st[1]),
-            schema_version=str(rev[0]) if rev else EXPECTED_HEAD_REVISION,
-            db_instance_id=str(st[0]) if st and st[0] else None,
-            mode=expected_environment,
-        )
-
-        return BackupRestoreResponse(
-            restored=True,
-            safety_backup_path=safety_path,
-            restored_from=str(backup_file),
-            schema_version=str(rev[0]) if rev else None,
-            record_counts=counts,
-            message="Database restored and verified successfully. Sign in with an account from the restored ledger.",
-            requires_relogin=True,
-        )
-    except Exception:
-        staged_new.unlink(missing_ok=True)
-        # If target_db was moved to .bak right before failure, restore .bak immediately
-        if bak_existing.exists() and not target_db.exists():
-            os.replace(bak_existing, target_db)
-        restore_marker.unlink(missing_ok=True)
-        raise
-    finally:
-        reset_engine()
-        exit_maintenance_mode()
+        with stage_backup(backup_file, staging_dir, expected_environment) as (_, digest, ledger):
+            return BackupVerifyResponse(
+                valid=True, sha256=digest, environment=ledger.environment,
+                schema_version=EXPECTED_HEAD_REVISION, db_instance_id=ledger.instance_id,
+                same_database_instance=bool(
+                    expected_db_instance_id
+                    and expected_db_instance_id.replace("-", "").lower() == ledger.instance_id.replace("-", "")
+                ),
+                record_counts=ledger.counts,
+            )
+    except ApiError as exc:
+        return BackupVerifyResponse(valid=False, sha256="", errors=[exc.detail])
 
 
 def create_backup_and_update_store(

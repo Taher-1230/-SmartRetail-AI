@@ -12,7 +12,7 @@ import {
   saveDesktopPreferences,
   writeActiveEnvironment,
 } from './app-paths'
-import { type BackendManager, type BackendStatusSnapshot } from './backend-manager'
+import { DESKTOP_SESSION_COOKIE, type BackendManager, type BackendStatusSnapshot } from './backend-manager'
 import { listWindowsPrinters, printIsolatedPayload, saveIsolatedPdf } from './printer-manager'
 
 export const ALLOWED_IPC_CHANNELS = [
@@ -56,6 +56,7 @@ const RestoreBackupSchema = z.object({
   candidateToken: z.string().min(8).max(128).optional(),
   confirmPhrase: z.literal('RESTORE'),
   allowDifferentInstance: z.boolean().optional(),
+  recoveryCredentials: z.object({ email: z.string().min(1).max(254), password: z.string().min(1).max(200) }).optional(),
 })
 
 export function isTrustedSenderUrl(frameUrl: string | undefined, expectedUiOrigin: string): boolean {
@@ -100,6 +101,8 @@ export interface DesktopRuntimeInfo {
 }
 
 interface PendingExternalBackupCandidate {
+  launchToken: string
+  sha256: string
   token: string
   filePath: string
   activeEnvironment: DesktopActiveEnvironment
@@ -151,25 +154,21 @@ export function registerDesktopIpcHandlers(deps: {
 
   ipcMain.handle('desktop:restartBackend', async (event) => {
     assertTrustedIpcSender(event, expectedUiOrigin)
-    return backendManager.start()
+    return backendManager.runExclusiveLifecycle(() => backendManager.start())
   })
 
   ipcMain.handle('desktop:switchEnvironment', async (event, rawArgs: unknown) => {
     assertTrustedIpcSender(event, expectedUiOrigin)
     const args = SwitchEnvSchema.parse(rawArgs)
-    pendingExternalBackup = null
-
-    await backendManager.stop()
-    try {
+    return backendManager.runExclusiveLifecycle(async () => {
+      pendingExternalBackup = null
+      await backendManager.stop()
       const desktopSession = session.fromPartition('persist:smartretail-desktop')
       await desktopSession.clearStorageData({ storages: ['cookies'] })
-    } catch {
-      // ignore session cleanup error if running without default session
-    }
-
-    writeActiveEnvironment(appPaths.config, args.environment)
-    backendManager.setActiveEnvironment(args.environment)
-    return backendManager.start()
+      writeActiveEnvironment(appPaths.config, args.environment)
+      backendManager.setActiveEnvironment(args.environment)
+      return backendManager.start()
+    })
   })
 
   ipcMain.handle('desktop:reloadWindow', async (event) => {
@@ -206,6 +205,7 @@ export function registerDesktopIpcHandlers(deps: {
     const win = getMainWindow()
     const activeEnv = backendManager.getActiveEnvironment()
     const envDirs = resolveEnvironmentSubpaths(appPaths, activeEnv)
+    const launchToken = backendManager.getLaunchToken()
     const dialogOpts = {
       title: 'Select SmartRetail Backup File to Verify',
       defaultPath: envDirs.backups,
@@ -222,7 +222,7 @@ export function registerDesktopIpcHandlers(deps: {
       return { canceled: true, candidateToken: null, filename: null, verification: null }
     }
 
-    const selectedPath = path.resolve(result.filePaths[0])
+    const selectedPath = fs.realpathSync(result.filePaths[0])
     const cli = await backendManager.runMaintenanceCli(['--verify-backup', selectedPath])
     let verification: Record<string, unknown> | null = null
     try {
@@ -234,14 +234,17 @@ export function registerDesktopIpcHandlers(deps: {
       }
     }
 
-    const isValid = Boolean(verification && verification.valid === true)
+    const sha256 = verification?.sha256
     let candidateToken: string | null = null
-    if (isValid) {
+    if (verification?.valid === true && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256)
+        && launchToken === backendManager.getLaunchToken()) {
       candidateToken = crypto.randomBytes(16).toString('hex')
       pendingExternalBackup = {
         token: candidateToken,
         filePath: selectedPath,
         activeEnvironment: activeEnv,
+        launchToken,
+        sha256,
       }
     } else {
       pendingExternalBackup = null
@@ -257,89 +260,77 @@ export function registerDesktopIpcHandlers(deps: {
 
   ipcMain.handle('desktop:restoreBackupExclusive', async (event, rawArgs: unknown) => {
     assertTrustedIpcSender(event, expectedUiOrigin)
+    const win = getMainWindow()
+    if (!win || win.isDestroyed() || event.sender !== win.webContents || event.senderFrame?.parent) {
+      throw new Error('Restore is available from the main SmartRetail window.')
+    }
     const args = RestoreBackupSchema.parse(rawArgs)
-    const activeEnv = backendManager.getActiveEnvironment()
-    const envDirs = resolveEnvironmentSubpaths(appPaths, activeEnv)
-
-    let targetPath: string
-    if (args.source === 'internal') {
-      const safeName = (args.filename || '').trim()
-      if (!/^[A-Za-z0-9._-]+\.(db|sqlite|sqlite3)$/i.test(safeName)) {
-        return {
-          ok: false,
-          error: 'Invalid backup filename.',
-          backendStatus: backendManager.getStatusSnapshot(),
+    try {
+      return await backendManager.runExclusiveLifecycle(async () => {
+        const activeEnv = backendManager.getActiveEnvironment()
+        const envDirs = resolveEnvironmentSubpaths(appPaths, activeEnv)
+        let targetPath: string
+        let digest: string | undefined
+        if (args.source === 'internal') {
+          const name = args.filename?.trim() ?? ''
+          if (!/^[A-Za-z0-9._-]+\.db$/i.test(name)) throw new Error('Invalid managed backup filename.')
+          targetPath = fs.realpathSync(path.join(envDirs.backups, name))
+          if (path.dirname(targetPath) !== fs.realpathSync(envDirs.backups)) {
+            throw new Error('Select a backup in the current workspace.')
+          }
+        } else {
+          const candidate = pendingExternalBackup
+          if (
+            !candidate || args.candidateToken !== candidate.token ||
+            candidate.activeEnvironment !== activeEnv || candidate.launchToken !== backendManager.getLaunchToken()
+          ) {
+            throw new Error('Select and verify the external backup again before restoring.')
+          }
+          targetPath = candidate.filePath
+          digest = candidate.sha256
         }
-      }
-      targetPath = path.resolve(envDirs.backups, safeName)
-      const rel = path.relative(path.resolve(envDirs.backups), targetPath)
-      if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(targetPath)) {
-        return {
-          ok: false,
-          error: 'Backup snapshot file was not found in local backups folder.',
-          backendStatus: backendManager.getStatusSnapshot(),
+
+        const desktopSession = session.fromPartition('persist:smartretail-desktop')
+        const origin = backendManager.getApiOrigin()
+        const cookies = origin ? await desktopSession.cookies.get({ url: origin, name: DESKTOP_SESSION_COOKIE }) : []
+        const grant = await backendManager.authorizeNativeRestore(
+          {
+            backupPath: targetPath, backupSha256: digest, confirmationText: args.confirmPhrase,
+            confirmMigration: args.allowDifferentInstance ?? false,
+            recoveryCredentials: args.recoveryCredentials,
+          },
+          cookies.find((cookie) => cookie.httpOnly)?.value,
+        )
+        pendingExternalBackup = null
+
+        // A timed-out shutdown leaves the backend running and never starts the restore process.
+        await backendManager.stop({ graceful: true })
+        let result: Awaited<ReturnType<BackendManager['runMaintenanceCli']>>
+        try {
+          result = await backendManager.runMaintenanceCli(['--restore-file', targetPath], grant)
+          if (result.ok) await desktopSession.clearStorageData({ storages: ['cookies'] })
+        } finally {
+          await backendManager.start()
         }
-      }
-    } else {
-      if (
-        !pendingExternalBackup ||
-        !args.candidateToken ||
-        pendingExternalBackup.token !== args.candidateToken ||
-        pendingExternalBackup.activeEnvironment !== activeEnv ||
-        !fs.existsSync(pendingExternalBackup.filePath)
-      ) {
-        return {
-          ok: false,
-          error: 'Please select and verify the external backup file again before restoring.',
-          backendStatus: backendManager.getStatusSnapshot(),
+
+        const backendStatus = backendManager.getStatusSnapshot()
+        let details: Record<string, unknown> | null = null
+        if (result.ok) {
+          details = JSON.parse(result.stdout) as Record<string, unknown>
+          if (details.restored === true && backendStatus.phase === 'ready' && backendStatus.databaseStatus === 'connected') {
+            return { ok: true, details, error: null, backendStatus }
+          }
+          return { ok: false, details, error: 'Check the ledger recovery screen after restarting SmartRetail.', backendStatus }
         }
+        const failure = result.stderr.startsWith('{') ? JSON.parse(result.stderr) as { detail?: string } : null
+        return { ok: false, error: failure?.detail || 'Exclusive backup restore failed.', backendStatus }
+      })
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Exclusive backup restore failed.',
+        backendStatus: backendManager.getStatusSnapshot(),
       }
-      targetPath = pendingExternalBackup.filePath
-      pendingExternalBackup = null
-    }
-
-    await backendManager.stop()
-    try {
-      const desktopSession = session.fromPartition('persist:smartretail-desktop')
-      await desktopSession.clearStorageData({ storages: ['cookies'] })
-    } catch {
-      // ignore if session unavailable
-    }
-
-    let restoreResult: { ok: boolean; exitCode: number | null; stdout: string; stderr: string }
-    try {
-      const cliArgs = ['--restore-file', targetPath]
-      if (args.allowDifferentInstance) {
-        cliArgs.push('--allow-different-instance')
-      }
-      restoreResult = await backendManager.runMaintenanceCli(cliArgs)
-    } finally {
-      await backendManager.start()
-    }
-
-    let parsedOut: Record<string, unknown> | null = null
-    try {
-      parsedOut = JSON.parse(restoreResult.stdout) as Record<string, unknown>
-    } catch {
-      parsedOut = null
-    }
-    let parsedErr: Record<string, unknown> | null = null
-    try {
-      parsedErr = JSON.parse(restoreResult.stderr) as Record<string, unknown>
-    } catch {
-      parsedErr = null
-    }
-
-    return {
-      ok: restoreResult.ok && (parsedOut === null || parsedOut.restored !== false),
-      details: parsedOut,
-      error: restoreResult.ok
-        ? null
-        : (parsedErr?.detail as string) ||
-          (parsedOut?.error as string) ||
-          restoreResult.stderr ||
-          'Exclusive backup restore failed.',
-      backendStatus: backendManager.getStatusSnapshot(),
     }
   })
 

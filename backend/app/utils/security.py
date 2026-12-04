@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import json
 import secrets
 from typing import Any
 import uuid
@@ -9,6 +10,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from app.config import get_settings
+from app.utils.app_paths import AppDataPaths, resolve_app_data_paths
 
 _password_hasher = PasswordHasher()
 RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -24,6 +26,32 @@ class TokenClaims:
     role: str
     token_version: int
     env: str
+    expires_at: int
+    ledger_epoch: str | None
+
+
+def read_ledger_epoch(paths: AppDataPaths) -> str | None:
+    epoch_file = paths.config / "session-epoch.json"
+    try:
+        value = json.loads(epoch_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise SecurityConfigurationError("The ledger session state cannot be read.") from exc
+    if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
+        raise SecurityConfigurationError("The ledger session state is invalid.")
+    return value
+
+
+def get_active_ledger_epoch() -> str | None:
+    settings = get_settings()
+    if not settings.uses_managed_desktop_database:
+        return None
+    paths = resolve_app_data_paths(
+        app_env=settings.app_env, desktop_mode=True,
+        explicit_root=settings.desktop_data_dir, active_env=settings.active_env,
+    )
+    return read_ledger_epoch(paths)
 
 
 def hash_password(plain_password: str) -> str:
@@ -96,6 +124,7 @@ def create_access_token(
         "role": role,
         "tv": int(token_version),
         "env": active_env,
+        "ledger_epoch": get_active_ledger_epoch(),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=ttl)).timestamp()),
     }
@@ -104,9 +133,12 @@ def create_access_token(
 
 def decode_access_token(token: str) -> dict[str, Any]:
     settings = get_settings()
-    return jwt.decode(
+    payload = jwt.decode(
         token,
         _get_jwt_secret(),
         algorithms=[settings.jwt_algorithm],
         options={"require": ["sub", "exp", "role"]},
     )
+    if payload.get("ledger_epoch") != get_active_ledger_epoch():
+        raise jwt.InvalidTokenError("Session belongs to an earlier ledger restore generation.")
+    return payload

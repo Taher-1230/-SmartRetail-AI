@@ -27,6 +27,8 @@ from app.database import (
     verify_sqlite_runtime_version,
 )
 from app.models import StoreSetting, User
+from app.services.sqlite_ledger import EXPECTED_HEAD_REVISION
+from app.utils.errors import ApiError
 from app.utils.app_paths import (
     AppDataPaths,
     check_disk_space_bytes,
@@ -37,9 +39,6 @@ from app.utils.app_paths import (
 )
 
 logger = logging.getLogger(__name__)
-
-EXPECTED_HEAD_REVISION = "0005_day5_sqlite_and_offline_ops"
-
 
 @dataclass
 class BootstrapStatus:
@@ -125,31 +124,6 @@ def _create_online_snapshot(src_db: Path, dst_db: Path) -> str:
     return hasher.hexdigest()
 
 
-def _reconcile_interrupted_restore(paths: AppDataPaths) -> None:
-    """Recover safely if a previous restore crashed mid-swap while restore-pending.json existed."""
-    marker = paths.config / "restore-pending.json"
-    if not marker.exists():
-        return
-
-    logger.warning("Detected incomplete restore marker at %s; attempting recovery.", marker)
-    bak_db = paths.db_file.with_suffix(".db.bak")
-    staged_new = paths.db_file.with_suffix(".db.restoring")
-
-    if staged_new.exists():
-        ok, _ = check_sqlite_integrity(staged_new)
-        if ok:
-            os.replace(staged_new, paths.db_file)
-            marker.unlink(missing_ok=True)
-            bak_db.unlink(missing_ok=True)
-            return
-        staged_new.unlink(missing_ok=True)
-
-    if bak_db.exists() and not paths.db_file.exists():
-        os.replace(bak_db, paths.db_file)
-
-    marker.unlink(missing_ok=True)
-
-
 def initialize_desktop_sqlite_if_needed(paths: AppDataPaths | None = None) -> BootstrapStatus:
     """Initialize or validate desktop SQLite database safely on startup without destroying data."""
     settings = get_settings()
@@ -207,7 +181,16 @@ def initialize_desktop_sqlite_if_needed(paths: AppDataPaths | None = None) -> Bo
             message=f"Application data folder is not writable: {exc}",
         )
 
-    _reconcile_interrupted_restore(paths)
+    from app.services.restore_service import reconcile_interrupted_restore
+
+    try:
+        reconcile_interrupted_restore(paths, settings.active_env)
+    except ApiError as exc:
+        return BootstrapStatus(
+            mode="desktop", active_environment=settings.active_env, database_dialect="sqlite",
+            database_status="recovery_required", setup_completed=True, has_admin=False,
+            db_path=str(paths.db_file), error_code=exc.code, message=exc.detail,
+        )
     try_restrict_windows_acl(paths.config)
 
     sentinel = read_db_state(paths)

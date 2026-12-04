@@ -9,6 +9,7 @@ Security & Offline Guarantees:
 """
 
 import argparse
+from contextlib import nullcontext
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -71,7 +72,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--verify-backup", default="")
     parser.add_argument("--restore-file", default="")
-    parser.add_argument("--allow-different-instance", action="store_true")
     args = parser.parse_args(argv)
 
     if getattr(sys, "frozen", False):
@@ -91,37 +91,55 @@ def main(argv: list[str] | None = None) -> int:
             active_env=settings.active_env,
         )
 
-        # Exclusive CLI verification / restore utilities invoked safely by Electron Main while server is stopped
+        from app.utils.errors import ApiError
+        from app.utils.ledger_files import own_ledger, require_managed_paths
+
+        if not settings.uses_managed_desktop_database:
+            sys.stderr.write(json.dumps({"detail": "Managed desktop SQLite is required.", "code": "BACKUP_UNSUPPORTED_ENGINE"}) + "\n")
+            return 1
+        try:
+            require_managed_paths(app_paths, settings.active_env)
+        except ApiError as exc:
+            sys.stderr.write(json.dumps({"detail": exc.detail, "code": exc.code}) + "\n")
+            return 1
+
         if args.verify_backup:
             from app.services.backup_service import verify_backup_candidate
+            from app.utils.app_paths import read_db_state
 
+            state = read_db_state(app_paths)
+            instance = state.get("dbInstanceId") if state.get("initialized") else None
             res = verify_backup_candidate(
                 backup_file=Path(args.verify_backup),
                 staging_dir=app_paths.staging,
                 expected_environment=settings.active_env,
+                expected_db_instance_id=str(instance) if instance else None,
             )
             sys.stdout.write(json.dumps(res.model_dump(by_alias=True)) + "\n")
             return 0 if res.valid else 1
 
-        from app.services.backup_service import execute_staged_atomic_restore
-        from app.utils.errors import ApiError
+        from app.services.restore_authorization import consume_native_restore_permit
+        from app.services.restore_service import execute_staged_atomic_restore
 
         try:
-            res = execute_staged_atomic_restore(
-                target_db=app_paths.db_file,
-                backup_file=Path(args.restore_file),
-                paths=app_paths,
-                expected_environment=settings.active_env,
-                allow_different_instance=args.allow_different_instance,
-                invalidate_sessions=True,
-            )
+            source = Path(args.restore_file).resolve()
+            with own_ledger(app_paths, settings.active_env) as ownership:
+                permit = consume_native_restore_permit(
+                    app_paths, ownership, source, os.environ.get("SMARTRETAIL_RESTORE_GRANT", ""),
+                )
+                res = execute_staged_atomic_restore(
+                    paths=app_paths, backup_file=source, environment=settings.active_env,
+                    actor=permit.actor, recovery=permit.actor is None,
+                    confirm_migration=permit.confirm_migration, expected_sha256=permit.backup_sha256,
+                    ownership=ownership,
+                )
             sys.stdout.write(json.dumps(res.model_dump(by_alias=True)) + "\n")
             return 0
         except ApiError as exc:
-            sys.stderr.write(json.dumps({"detail": exc.message, "code": exc.code}) + "\n")
+            sys.stderr.write(json.dumps({"detail": exc.detail, "code": exc.code}) + "\n")
             return 1
-        except Exception as exc:
-            sys.stderr.write(json.dumps({"detail": str(exc), "code": "RESTORE_FAILED"}) + "\n")
+        except Exception:
+            sys.stderr.write(json.dumps({"detail": "The database restore could not be completed safely.", "code": "RESTORE_FAILED"}) + "\n")
             return 1
 
     if args.host not in {"127.0.0.1", "::1"}:
@@ -156,28 +174,35 @@ def main(argv: list[str] | None = None) -> int:
     _configure_logging(str(app_paths.logs / "backend.log"))
 
     from app.services import backup_service, sqlite_bootstrap
-    from app.database import open_tracked_session
+    from app.database import request_db_session, reset_engine
     from app.main import app
+    from app.services.restore_authorization import clear_native_restore_permit
+    from app.utils.errors import ApiError
+    from app.utils.ledger_files import own_ledger
 
-    boot = sqlite_bootstrap.inspect_runtime_bootstrap_status()
-    app.state.bootstrap_status = boot
-    if boot.database_status == "ready" and boot.database_dialect == "sqlite":
-        db = open_tracked_session()
-        try:
-            backup_service.maybe_run_catchup_backup(db, app_paths, app_paths.db_file)
-        finally:
-            db.close()
+    managed = settings.uses_managed_desktop_database
+    try:
+        with own_ledger(app_paths, settings.active_env) if managed else nullcontext() as ownership:
+            try:
+                app.state.ledger_ownership = ownership
+                if managed:
+                    clear_native_restore_permit(app_paths)
+                boot = sqlite_bootstrap.inspect_runtime_bootstrap_status()
+                app.state.bootstrap_status = boot
+                if boot.database_status == "ready" and boot.database_dialect == "sqlite":
+                    with request_db_session() as db:
+                        backup_service.maybe_run_catchup_backup(db, app_paths, app_paths.db_file)
 
-    config = uvicorn.Config(
-        app,
-        host=args.host,
-        port=args.port,
-        log_level="info",
-        access_log=False,
-    )
-    server = uvicorn.Server(config)
-    app.state.uvicorn_server = server
-    server.run()
+                config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info", access_log=False)
+                server = uvicorn.Server(config)
+                app.state.uvicorn_server = server
+                server.run()
+            finally:
+                reset_engine()
+                app.state.ledger_ownership = None
+    except ApiError as exc:
+        sys.stderr.write(exc.detail + "\n")
+        return 1
     return 0
 
 

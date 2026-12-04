@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { BackupAdministratorFields } from "@/components/desktop/BackupAdministratorFields"
 import {
   AlertTriangle,
   ArrowLeft,
@@ -85,6 +86,7 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
   const [pickedBackup, setPickedBackup] = useState<DesktopExternalBackupPickResult | null>(null)
   const [restoreConfirmText, setRestoreConfirmText] = useState('')
   const [restoringBackup, setRestoringBackup] = useState(false)
+  const [restoreCredentials, setRestoreCredentials] = useState({ email: '', password: '' })
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -120,7 +122,8 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
   }
 
   const handleRestoreExistingBackup = async () => {
-    if (!pickedBackup?.candidateToken || restoreConfirmText.trim().toUpperCase() !== 'RESTORE') {
+    if (!pickedBackup?.candidateToken || !restoreCredentials.email.trim() || !restoreCredentials.password
+        || restoreConfirmText.trim().toUpperCase() !== 'RESTORE') {
       return
     }
     setRestoringBackup(true)
@@ -131,6 +134,7 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
         candidateToken: pickedBackup.candidateToken,
         confirmPhrase: 'RESTORE',
         allowDifferentInstance: true,
+        recoveryCredentials: restoreCredentials,
       })
       if (!res.ok) {
         setError(res.error || 'Could not restore the selected backup file.')
@@ -147,6 +151,7 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
         err instanceof Error && err.message ? err.message : 'Backup restoration failed.',
       )
     } finally {
+      setRestoreCredentials(({ email }) => ({ email, password: '' }))
       setRestoringBackup(false)
     }
   }
@@ -408,6 +413,7 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
                             .map(([k, v]) => `${k}: ${v}`)
                             .join(', ')}
                         </p>
+                        <BackupAdministratorFields value={restoreCredentials} onChange={setRestoreCredentials} disabled={restoringBackup} />
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <Input
                             placeholder='Type RESTORE to confirm'
@@ -419,7 +425,8 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
                             type="button"
                             size="sm"
                             disabled={
-                              restoringBackup || restoreConfirmText.trim().toUpperCase() !== 'RESTORE'
+                              restoringBackup || !restoreCredentials.email.trim() || !restoreCredentials.password
+                              || restoreConfirmText.trim().toUpperCase() !== 'RESTORE'
                             }
                             onClick={() => void handleRestoreExistingBackup()}
                           >

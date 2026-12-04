@@ -72,7 +72,11 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         if target_schema and not is_sqlite:
-            connection.execute(text(f'SET search_path TO "{target_schema}"'))
+            target_identifier = connection.dialect.identifier_preparer.quote_identifier(target_schema)
+            connection.execute(text(f"SET search_path TO {target_identifier}"))
+            active_schema = connection.execute(text("SELECT current_schema()")).scalar_one()
+            if active_schema != target_schema:
+                raise RuntimeError("Alembic could not validate the requested PostgreSQL schema.")
             connection.commit()
 
         context.configure(

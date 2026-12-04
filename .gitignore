@@ -63,6 +63,10 @@ Thumbs.db
 backups/
 staging/
 restore-pending.json
+restore-complete.json
+restore-authorization*.json
+session-epoch.json
+ledger.lock
 db-state.json
 
 # Local Windows installer artifacts

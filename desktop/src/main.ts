@@ -42,16 +42,20 @@ function attachLoopbackSecurityHooks(options: {
       return
     }
 
-    let reqOrigin = ''
+    let reqUrl: URL
     try {
-      reqOrigin = new URL(details.url).origin
+      reqUrl = new URL(details.url)
     } catch {
       callback({ cancel: true })
       return
     }
 
     // Only inject per-launch desktop secret on requests from our exact main window targeting our exact backend origin
-    if (reqOrigin === apiOrigin && details.webContentsId === win.webContents.id) {
+    if (reqUrl.origin === apiOrigin && details.webContentsId === win.webContents.id) {
+      if (reqUrl.pathname.startsWith('/_internal/')) {
+        callback({ cancel: true })
+        return
+      }
       const nextHeaders = {
         ...details.requestHeaders,
         'X-SmartRetail-Desktop-Token': bm.getLaunchToken(),
@@ -155,7 +159,8 @@ async function bootstrapDesktop(): Promise<void> {
     getMainWindow: () => mainWindow,
     onRestartBackend: () => {
       void (async () => {
-        const next = await backendManager?.start()
+        const manager = backendManager
+        const next = manager ? await manager.runExclusiveLifecycle(() => manager.start()).catch(() => null) : null
         if (next?.phase === 'ready' && mainWindow && !mainWindow.isDestroyed()) {
           await mainWindow.loadURL(uiOrigin)
         }
@@ -193,6 +198,7 @@ app.on('before-quit', (event) => {
 
   void (async () => {
     try {
+      await backendManager?.settleLifecycle()
       await backendManager?.stop()
     } finally {
       await staticServer?.close()

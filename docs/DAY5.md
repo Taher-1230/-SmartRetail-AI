@@ -1,23 +1,21 @@
 # SmartRetail Day 5 offline retail
 
-The Day 5 branch `feature/day5-offline-desktop` adds offline retail operation to the Windows desktop app. The existing installer is `SmartRetail-Setup-0.2.1.exe`. The branch includes subsequent safety fixes described in the [verification report](DAY5_TEST_REPORT.md).
+Version `0.2.2` completes the stabilization of the Day 5 offline Windows application. The Day 5 branch is `feature/day5-offline-desktop`. Real Store uses managed SQLite by default and Demo Mode uses its own SQLite workspace. Web mode retains PostgreSQL.
 
-## Architecture
+## Stabilization
 
-- Desktop Real Store defaults to managed SQLite under `%LOCALAPPDATA%\SmartRetail\app\data\smartretail.db`. Demo Mode always initializes its own `demo\data\smartretail_demo.db` and uses separate backup, staging, and export locations. Web mode uses PostgreSQL through `DATABASE_URL`.
-- SQLite applies foreign keys, WAL, and `synchronous=FULL` on file-backed connections. SQLAlchemy's shared transaction helper starts writes with `BEGIN IMMEDIATE` and handles transient lock retries. PostgreSQL retains its row locks.
-- Alembic revision `0005` rebuilds the affected SQLite tables, normalizes legacy UUIDs, and converts legacy amounts once using `Decimal`. SQLite stores money in paise, weighted average unit cost in units of ₹0.0001, and rates in basis points. PostgreSQL uses `NUMERIC`. Checkout and returns use server-calculated amounts and preserve invoice snapshots.
-- The setup wizard records store configuration, the first administrator, and a one-time recovery code. Initialized stores with a missing or damaged database enter recovery. The runtime preserves separate JWT signing keys through Windows DPAPI, rate-limits offline recovery, and revalidates user role and session version.
-- The SQLite Online Backup API creates consistent snapshots with SHA-256 sidecars. Desktop offers manual snapshots and a catch-up check at launch. Electron's restore flow uses a separate maintenance process after stopping FastAPI.
+- HTTP restore authorizes an active administrator in a tracked session and closes that session before exclusive maintenance. It rejects new database operations during the drain, blocks overlapping restores, and releases maintenance after success or timeout.
+- Native restore uses a Main-only backend authorization endpoint and a one-use permit. Initialized stores require the current administrator. Missing or corrupt ledgers require a verified backup administrator. Import into an unused workspace also requires typed confirmation.
+- SQLite restore checks the verified candidate against the destination ledger's identity and environment, obtains exclusive ownership, checkpoints through SQLite, and retains a verified safety snapshot before replacement. A durable progress file and session epoch protect restart recovery and revoke earlier authentication.
+- Exact monetary types remain unchanged. SQLite keeps integer paise, four-place unit cost, and integer basis points. PostgreSQL uses numeric types and the same Decimal calculations.
+- The Windows package uses Electron `45.6.1` and Zod `4.6.7`. The NSIS application ID and AppData preservation settings remain compatible with the prior installer.
 
-## Readiness
+## References
 
-The checked-in backend, frontend, and desktop suites pass on the reviewed source. The confirmed HTTP restore failure and open native restore authorization and interrupted-swap concerns hold the merge. The Day 5 test report records the user's installer checks, artifact verification, and the acceptance work deferred to Day 7.
-
-- [Day 5 verification report](DAY5_TEST_REPORT.md)
-- [Database and SQLite architecture](SQLITE_ARCHITECTURE.md)
-- [Financial precision rules](FINANCIAL_PRECISION.md)
+- [Verification, installer, and acceptance status](DAY5_TEST_REPORT.md)
+- [Backup and restore state machine](BACKUP_RESTORE_GUIDE.md)
+- [Desktop security and process boundaries](DESKTOP_ARCHITECTURE.md)
+- [SQLite architecture](SQLITE_ARCHITECTURE.md)
 - [First-time setup](FIRST_TIME_SETUP_GUIDE.md)
-- [Backup and restore](BACKUP_RESTORE_GUIDE.md)
-- [API endpoints](API_CONTRACT.md)
-- [Desktop build guide](DESKTOP_BUILD_GUIDE.md)
+- [Financial precision](FINANCIAL_PRECISION.md)
+- [Windows build guide](DESKTOP_BUILD_GUIDE.md)

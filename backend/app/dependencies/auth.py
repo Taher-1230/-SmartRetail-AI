@@ -13,6 +13,7 @@ from app.utils.security import (
     SecurityConfigurationError,
     TokenClaims,
     decode_access_token,
+    get_active_ledger_epoch,
 )
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -31,6 +32,11 @@ def get_current_claims(
     if not token:
         raise ApiError(401, "Authentication required.", "UNAUTHORIZED")
 
+    return read_token_claims(token)
+
+
+def read_token_claims(token: str) -> TokenClaims:
+    settings = get_settings()
     try:
         payload = decode_access_token(token)
         user_id = uuid.UUID(str(payload["sub"]))
@@ -56,6 +62,8 @@ def get_current_claims(
         role=role,
         token_version=token_version,
         env=token_env,
+        expires_at=int(payload["exp"]),
+        ledger_epoch=payload.get("ledger_epoch"),
     )
 
 
@@ -79,6 +87,8 @@ def revalidate_actor(
 ) -> User:
     """Revalidate user existence, active status, role, and token_version inside active transaction."""
     if claims is not None:
+        if claims.ledger_epoch != get_active_ledger_epoch():
+            raise ApiError(401, "Session was invalidated by a ledger restore.", "SESSION_REVOKED")
         target_id = claims.user_id
         expected_tv: int | None = claims.token_version
     elif actor is not None:

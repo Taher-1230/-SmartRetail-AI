@@ -28,6 +28,7 @@ from app.services import (
     setup_service,
     sqlite_bootstrap,
 )
+from app.services.restore_service import execute_staged_atomic_restore
 from app.utils.app_paths import read_db_state, resolve_app_data_paths, write_db_state
 from app.utils.rate_limit import auth_rate_limiter
 from app.utils.security import hash_password
@@ -295,13 +296,9 @@ def test_mandatory_offline_business_scenario_setup_restart_backup_and_isolated_r
                     explicit_root=iso_dir,
                     active_env="production",
                 )
-                restored_info = backup_service.execute_staged_atomic_restore(
-                    target_db=iso_paths.db_file,
-                    backup_file=bak_file,
-                    paths=iso_paths,
-                    expected_environment="production",
-                    allow_different_instance=True,
-                    invalidate_sessions=True,
+                restored_info = execute_staged_atomic_restore(
+                    backup_file=bak_file, paths=iso_paths, environment="production",
+                    recovery=True, confirm_migration=True,
                 )
                 assert restored_info.restored is True
                 assert restored_info.record_counts["sales"] == 1

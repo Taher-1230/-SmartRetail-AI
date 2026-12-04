@@ -173,9 +173,9 @@ def write_db_state(
         "dbPath": str(paths.db_file),
         "updatedAt": datetime.now(timezone.utc).isoformat(),
     }
-    tmp_path = paths.config / "db-state.json.tmp"
-    tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    os.replace(tmp_path, paths.db_state_file)
+    from app.utils.ledger_files import write_durable_json
+
+    write_durable_json(paths.db_state_file, payload)
 
 
 def check_disk_space_bytes(target_dir: Path, required_bytes: int = 20 * 1024 * 1024) -> tuple[bool, int]:

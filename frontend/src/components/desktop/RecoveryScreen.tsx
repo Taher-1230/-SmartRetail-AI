@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { BackupAdministratorFields } from "@/components/desktop/BackupAdministratorFields"
 import {
   AlertTriangle,
   CheckCircle2,
@@ -36,7 +37,7 @@ export function RecoveryScreen({
   )
   const [externalPick, setExternalPick] = useState<DesktopExternalBackupPickResult | null>(null)
   const [confirmPhrase, setConfirmPhrase] = useState('')
-  const [allowDifferentInstance, setAllowDifferentInstance] = useState(false)
+  const [credentials, setCredentials] = useState({ email: '', password: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -55,7 +56,7 @@ export function RecoveryScreen({
   }
 
   const handleRestore = async () => {
-    if (confirmPhrase.trim().toUpperCase() !== 'RESTORE') return
+    if (!canRestore) return
     setBusy(true)
     setError('')
     try {
@@ -64,13 +65,13 @@ export function RecoveryScreen({
             source: 'external',
             candidateToken: externalPick.candidateToken,
             confirmPhrase: 'RESTORE',
-            allowDifferentInstance,
+            recoveryCredentials: credentials,
           })
         : await desktopBridge.restoreBackupExclusive({
             source: 'internal',
             filename: selectedFilename,
             confirmPhrase: 'RESTORE',
-            allowDifferentInstance: true,
+            recoveryCredentials: credentials,
           })
 
       if (!res.ok) {
@@ -86,13 +87,15 @@ export function RecoveryScreen({
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Database recovery failed.')
     } finally {
+      setCredentials(({ email }) => ({ email, password: '' }))
       setBusy(false)
     }
   }
 
   const canRestore =
     confirmPhrase.trim().toUpperCase() === 'RESTORE' &&
-    (Boolean(externalPick?.candidateToken) || Boolean(selectedLocal?.checksumValid))
+    Boolean(credentials.email.trim() && credentials.password) &&
+    (externalPick ? Boolean(externalPick.candidateToken && externalPick.verification?.sameDatabaseInstance) : Boolean(selectedLocal?.checksumValid))
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
@@ -207,14 +210,7 @@ export function RecoveryScreen({
                       .join(', ')}
                   </p>
                   {externalPick.verification.sameDatabaseInstance === false && (
-                    <label className="flex items-center gap-2 pt-1 text-[11px] font-medium text-amber-800">
-                      <input
-                        type="checkbox"
-                        checked={allowDifferentInstance}
-                        onChange={(e) => setAllowDifferentInstance(e.target.checked)}
-                      />
-                      Confirm restoring backup created on a different SmartRetail database instance
-                    </label>
+                    <p className="text-amber-800">Choose a backup that matches this store ledger.</p>
                   )}
                 </>
               ) : (
@@ -227,6 +223,7 @@ export function RecoveryScreen({
 
           {(selectedLocal || externalPick?.candidateToken) && (
             <div className="rounded-md border border-slate-200 bg-white p-3.5 space-y-2.5">
+              <BackupAdministratorFields value={credentials} onChange={setCredentials} disabled={busy} />
               <Label htmlFor="recovery-confirm" className="text-xs font-semibold text-slate-800">
                 Type <code className="font-mono text-red-700">RESTORE</code> to atomically restore
                 the selected verified snapshot:

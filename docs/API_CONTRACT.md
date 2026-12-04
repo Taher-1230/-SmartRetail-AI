@@ -105,7 +105,7 @@
 - `GET /api/backups` *(Admin Only)* → Lists managed backup snapshots, SHA-256 verification status, record counts, and backup policy.
 - `POST /api/backups` *(Admin Only)* → Creates hot Online Backup snapshot (and copies to optional `externalDir` if valid).
 - `POST /api/backups/verify` *(Admin Only)* → Strictly scoped to managed backup filenames inside AppData `backups/`; verifies checksum, SQLite header, integrity, schema, and `db_instance_id`.
-- `POST /api/backups/restore` requires administrator authentication and `RESTORE` confirmation. The HTTP path has a known `503 DRAIN_TIMEOUT` defect. The desktop GUI invokes `desktop:restoreBackupExclusive` and stops Uvicorn before calling `desktop_entry.py --restore-file`. See the [Day 5 restore findings](DAY5_TEST_REPORT.md#findings-that-prevent-a-merge).
+- `POST /api/backups/restore` requires a current administrator and `RESTORE` confirmation. It accepts a managed backup filename for the current ledger, drains active database work, and issues a fresh login requirement. A drain timeout returns `503 DRAIN_TIMEOUT`. Electron uses a Main-only backend permit and a separate maintenance CLI. See the [restore state machine](BACKUP_RESTORE_GUIDE.md).
 
 ### Business Insights *(Day 4)*
 - `GET /api/insights?range=7d|30d|90d|all&excludeDemo=true|false` *(Authenticated; margins/profit masked for `employee`)* → Real SQL restock alerts, fast/slow movers, and category margins.

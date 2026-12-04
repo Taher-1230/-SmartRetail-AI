@@ -45,7 +45,6 @@ export function SettingsBackupCard() {
   const [selectedInternalRestore, setSelectedInternalRestore] = useState<string>('')
   const [externalPick, setExternalPick] = useState<DesktopExternalBackupPickResult | null>(null)
   const [confirmText, setConfirmText] = useState('')
-  const [allowDiffInstance, setAllowDiffInstance] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [error, setError] = useState('')
 
@@ -175,7 +174,6 @@ export function SettingsBackupCard() {
       setExternalPick(picked)
       setSelectedInternalRestore('')
       setConfirmText('')
-      setAllowDiffInstance(false)
     }
   }
 
@@ -189,7 +187,6 @@ export function SettingsBackupCard() {
             source: 'external',
             candidateToken: externalPick.candidateToken,
             confirmPhrase: 'RESTORE',
-            allowDifferentInstance: allowDiffInstance,
           })
         : await desktopBridge.restoreBackupExclusive({
             source: 'internal',
@@ -438,14 +435,7 @@ export function SettingsBackupCard() {
               and restart safely.
             </p>
             {externalPick?.verification?.sameDatabaseInstance === false && (
-              <label className="flex items-center gap-2 font-medium text-amber-950">
-                <input
-                  type="checkbox"
-                  checked={allowDiffInstance}
-                  onChange={(e) => setAllowDiffInstance(e.target.checked)}
-                />
-                Confirm restoring backup from a different SmartRetail database installation
-              </label>
+              <p className="font-medium text-amber-950">Choose a backup from this store ledger.</p>
             )}
             <div className="flex flex-wrap items-center gap-2">
               <Input
@@ -457,7 +447,7 @@ export function SettingsBackupCard() {
               <Button
                 type="button"
                 size="sm"
-                disabled={restoring || confirmText.trim().toUpperCase() !== 'RESTORE'}
+                disabled={restoring || confirmText.trim().toUpperCase() !== 'RESTORE' || externalPick?.verification?.sameDatabaseInstance === false}
                 onClick={() => void handleExecuteExclusiveRestore()}
               >
                 {restoring ? (

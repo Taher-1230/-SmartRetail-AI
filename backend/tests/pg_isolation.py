@@ -42,6 +42,7 @@ def create_isolated_pg_schema_engine(database_url: str, schema_name: str) -> Eng
     def _enforce_search_path(dbapi_conn, _conn_record) -> None:  # type: ignore[no-untyped-def]
         with dbapi_conn.cursor() as cur:
             cur.execute(f'SET search_path TO "{safe_schema}"')
+        dbapi_conn.commit()
 
     return engine
 

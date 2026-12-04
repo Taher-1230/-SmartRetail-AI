@@ -45,7 +45,11 @@ class DatabaseCompatibilityError(RuntimeError):
 
 
 class MaintenanceModeError(RuntimeError):
-    """Raised when a business database operation is attempted during restore maintenance."""
+    """Raised when an operation is attempted during restore maintenance."""
+
+
+class DrainTimeoutError(RuntimeError):
+    """Raised when active database operations exceed the restore drain deadline."""
 
 
 def verify_sqlite_runtime_version() -> tuple[int, int, int]:
@@ -70,6 +74,8 @@ def track_db_request() -> Generator[None, None, None]:
     with _maintenance_lock:
         if _maintenance_mode:
             raise MaintenanceModeError("Database restore maintenance is in progress.")
+        if get_settings().uses_managed_desktop_database and (resolve_desktop_app_paths().config / "restore-pending.json").exists():
+            raise MaintenanceModeError("An interrupted ledger restore requires recovery.")
         _active_db_requests += 1
     try:
         yield
@@ -80,25 +86,27 @@ def track_db_request() -> Generator[None, None, None]:
                 _maintenance_cond.notify_all()
 
 
-def enter_maintenance_mode(*, drain_timeout_seconds: float = 5.0) -> bool:
-    """Reject new business DB requests and wait for active requests to drain."""
+@contextmanager
+def exclusive_database_maintenance(*, drain_timeout_seconds: float = 5.0) -> Generator[None, None, None]:
+    """Claim maintenance once, stop admitting requests, and drain active users."""
     global _maintenance_mode
-    deadline = time.monotonic() + drain_timeout_seconds
-    with _maintenance_lock:
+    with _maintenance_cond:
+        if _maintenance_mode:
+            raise MaintenanceModeError("Database restore maintenance is already in progress.")
         _maintenance_mode = True
-        while _active_db_requests > 0:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            _maintenance_cond.wait(timeout=remaining)
-        return True
-
-
-def exit_maintenance_mode() -> None:
-    global _maintenance_mode
-    with _maintenance_lock:
-        _maintenance_mode = False
-        _maintenance_cond.notify_all()
+    try:
+        deadline = time.monotonic() + drain_timeout_seconds
+        with _maintenance_cond:
+            while _active_db_requests:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise DrainTimeoutError("Active database operations did not finish before the restore deadline.")
+                _maintenance_cond.wait(timeout=remaining)
+        yield
+    finally:
+        with _maintenance_cond:
+            _maintenance_mode = False
+            _maintenance_cond.notify_all()
 
 
 def normalize_postgres_url(raw_url: str) -> str:
@@ -280,8 +288,9 @@ def open_tracked_session() -> Session:
     return sess
 
 
-def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency yielding a tracked scoped database session."""
+@contextmanager
+def request_db_session() -> Generator[Session, None, None]:
+    """Track a request for exactly as long as its database session is usable."""
     with track_db_request():
         db = open_tracked_session()
         try:
@@ -291,6 +300,11 @@ def get_db() -> Generator[Session, None, None]:
                 db.close()
             finally:
                 _tracked_sessions.discard(db)
+
+
+def get_db() -> Generator[Session, None, None]:
+    with request_db_session() as db:
+        yield db
 
 
 def _is_sqlite_busy_error(exc: OperationalError) -> bool:

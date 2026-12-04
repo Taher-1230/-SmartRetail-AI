@@ -1,6 +1,6 @@
 # SmartRetail — Offline SQLite Architecture (Day 5)
 
-SmartRetail Desktop (`v0.2.1`) runs locally on Windows 10/11 (x64) without internet access or external cloud dependencies by pairing the Electron 35 shell and local FastAPI engine with an embedded SQLite 3 database (`3.50.4`).
+SmartRetail Desktop (`v0.2.2`) runs locally on Windows 10/11 (x64) without internet access or external cloud dependencies by pairing the Electron 45 shell and local FastAPI engine with an embedded SQLite 3 database (`3.50.4`).
 
 ---
 
@@ -63,4 +63,4 @@ SmartRetail records an initialization sentinel in `db-state.json` (`db_instance_
 - **Fresh First Launch:** `db_file` does not exist and no active sentinel exists → creates SQLite DB, runs `alembic upgrade head` (`0005`), checks integrity, and returns `database_status = "needs_setup"` for `production` (launching the 5-step Setup Wizard) or seeds isolated sample data when `active_env == "demo"` (`database_status = "ready"`).
 - **Pre-Migration Backup:** Whenever an existing SQLite DB is behind `head`, SmartRetail captures a hot SQLite Online Backup snapshot in `backups/` **before** invoking Alembic migrations.
 - **Missing or Corrupted Database Protection:** If `db-state.json` indicates the store was previously initialized (`setup_completed = true`), or if `PRAGMA quick_check` / `foreign_key_check` fails, SmartRetail **refuses to recreate a blank database** and transitions directly to `database_status = "recovery_required"`, rendering the **RecoveryScreen** with verified AppData backups and external `.db` restore support.
-- **Interrupted Restore Recovery (`restore-pending.json`):** `sqlite_bootstrap` inspects `config/restore-pending.json` on startup to complete/reconcile any interrupted atomic swap before opening SQLite engines.
+- **Interrupted Restore Recovery (`restore-pending.json`):** Startup claims the managed ledger lock and reconciles `config/restore-pending.json` before opening SQLite engines. It uses verified digests to identify a preserved original or installed candidate. See the [restore state machine](BACKUP_RESTORE_GUIDE.md).

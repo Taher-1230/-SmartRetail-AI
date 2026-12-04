@@ -39,6 +39,16 @@ export interface BackendStatusSnapshot {
   logs: string[]
 }
 
+export const DESKTOP_SESSION_COOKIE = 'smartretail_access_token'
+
+interface NativeRestoreRequest {
+  backupPath: string
+  backupSha256?: string
+  confirmationText: 'RESTORE'
+  confirmMigration: boolean
+  recoveryCredentials?: { email: string; password: string }
+}
+
 export interface BackendManagerOptions {
   isPackaged: boolean
   backendDirOrExe: string
@@ -114,6 +124,7 @@ export class BackendManager {
   private errorMessage: string | null = null
   private logs: string[] = []
   private stopping = false
+  private lifecycleOperation: Promise<unknown> | null = null
 
   constructor(options: BackendManagerOptions) {
     this.opts = options
@@ -166,6 +177,53 @@ export class BackendManager {
 
   private emitStatus(): void {
     this.opts.onStatusChange?.(this.getStatusSnapshot())
+  }
+
+  public async runExclusiveLifecycle<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.lifecycleOperation) {
+      throw new Error('A backend restart, environment switch, or restore is already in progress.')
+    }
+    const active = Promise.resolve().then(operation)
+    this.lifecycleOperation = active
+    try {
+      return await active
+    } finally {
+      this.lifecycleOperation = null
+    }
+  }
+
+  public async settleLifecycle(): Promise<void> {
+    await this.lifecycleOperation?.catch(() => undefined)
+  }
+
+  public async authorizeNativeRestore(
+    input: NativeRestoreRequest,
+    sessionCookie?: string,
+  ): Promise<string> {
+    const port = this.currentPort
+    if (this.phase !== 'ready' || !port || !(await this.probeAuthenticatedHealth(port)).verified) {
+      throw new Error('The local backend could not be authenticated for restore.')
+    }
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-SmartRetail-Desktop-Token': this.launchToken,
+    }
+    if (sessionCookie && /^[A-Za-z0-9._-]+$/.test(sessionCookie)) {
+      headers.Cookie = DESKTOP_SESSION_COOKIE + '=' + sessionCookie
+    }
+    const response = await fetch('http://127.0.0.1:' + port + '/_internal/authorize-restore', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(input),
+      redirect: 'error',
+      signal: AbortSignal.timeout(60_000),
+    })
+    const result: { grant?: unknown; detail?: unknown } = await response.json()
+    if (!response.ok || typeof result.grant !== 'string' || !/^[0-9a-f]{64}$/.test(result.grant)) {
+      const message = typeof result.detail === 'string' ? sanitizeDiagnosticText(result.detail) : ''
+      throw new Error(message || 'The local backend denied restore authorization.')
+    }
+    return result.grant
   }
 
   public async start(): Promise<BackendStatusSnapshot> {
@@ -257,6 +315,7 @@ export class BackendManager {
       SMARTRETAIL_ALLOW_LOCAL_RECOVERY: '1',
       JWT_SECRET_KEY: this.jwtSecret,
       CORS_ORIGINS: this.opts.allowedUiOrigin,
+      COOKIE_NAME: DESKTOP_SESSION_COOKIE,
       COOKIE_SECURE: 'false',
       COOKIE_SAMESITE: 'lax',
       PYTHONUNBUFFERED: '1',
@@ -388,7 +447,7 @@ export class BackendManager {
   }
 
   public async runMaintenanceCli(
-    cliArgs: string[],
+    cliArgs: string[], restoreGrant?: string,
   ): Promise<{ ok: boolean; exitCode: number | null; stdout: string; stderr: string }> {
     const isWin = process.platform === 'win32'
     let command: string
@@ -433,11 +492,12 @@ export class BackendManager {
       SMARTRETAIL_ACTIVE_ENV: this.activeEnvironment,
       PYTHONUNBUFFERED: '1',
     }
-    if (this.opts.isPackaged) {
-      childEnv.SMARTRETAIL_IGNORE_DOTENV = '1'
-      delete childEnv.DATABASE_URL
-    } else if (!this.opts.databaseUrl?.trim()) {
-      delete childEnv.DATABASE_URL
+    childEnv.SMARTRETAIL_IGNORE_DOTENV = '1'
+    delete childEnv.DATABASE_URL
+    delete childEnv.SMARTRETAIL_RESTORE_GRANT
+    if (restoreGrant) {
+      childEnv.SMARTRETAIL_RESTORE_GRANT = restoreGrant
+      childEnv.SMARTRETAIL_DESKTOP_TOKEN = this.launchToken
     }
 
     return new Promise((resolve) => {
@@ -464,6 +524,10 @@ export class BackendManager {
       proc.stderr?.on('data', (d: Buffer) => {
         stderr += d.toString('utf-8')
       })
+      proc.on('error', () => {
+        clearTimeout(timer)
+        resolve({ ok: false, exitCode: null, stdout: '', stderr: 'Unable to start local maintenance.' })
+      })
       proc.on('close', (code) => {
         clearTimeout(timer)
         resolve({
@@ -476,7 +540,7 @@ export class BackendManager {
     })
   }
 
-  public async stop(): Promise<void> {
+  public async stop({ graceful = false } = {}): Promise<void> {
     this.stopping = true
     const pid = this.trackedPid
     const port = this.currentPort
@@ -488,7 +552,7 @@ export class BackendManager {
 
     // 1. Ask FastAPI/Uvicorn gracefully via token-authenticated internal endpoint
     if (port) {
-      await new Promise<void>((resolve) => {
+      const accepted = await new Promise<boolean>((resolve) => {
         const req = http.request(
           {
             hostname: '127.0.0.1',
@@ -501,31 +565,43 @@ export class BackendManager {
               'Content-Length': '0',
             },
           },
-          () => resolve(),
+          (response) => {
+            response.resume()
+            resolve(response.statusCode === 200)
+          },
         )
-        req.on('error', () => resolve())
+        req.on('error', () => resolve(false))
         req.on('timeout', () => {
           req.destroy()
-          resolve()
+          resolve(false)
         })
         req.end()
       })
+      if (graceful && !accepted && this.trackedPid) {
+        this.stopping = false
+        throw new Error('The backend could not begin a graceful shutdown. Try restoring again.')
+      }
     }
 
     // 2. Wait up to 2.5s for clean process exit
     const exitedCleanly = await new Promise<boolean>((resolve) => {
-      if (!this.child) {
+      if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null) {
         resolve(true)
         return
       }
-      const timer = setTimeout(() => resolve(false), 2500)
+      const timer = setTimeout(() => resolve(false), graceful ? 20_000 : 2500)
       this.child.once('exit', () => {
         clearTimeout(timer)
         resolve(true)
       })
     })
 
-    // 3. Fallback strictly to our tracked PID tree only (never wildcard python.exe)
+    if (!exitedCleanly && graceful) {
+      this.stopping = false
+      throw new Error('The backend is still closing active requests. Restart SmartRetail before trying restore again.')
+    }
+
+    // Fallback strictly to the tracked PID tree for ordinary application shutdown.
     if (!exitedCleanly && this.trackedPid) {
       if (process.platform === 'win32') {
         spawnSync('taskkill', ['/PID', String(this.trackedPid), '/T', '/F'], {

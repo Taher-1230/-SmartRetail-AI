@@ -18,6 +18,7 @@ from app.database import (
     MaintenanceModeError,
     get_engine,
     is_maintenance_mode,
+    track_db_request,
 )
 from app.routers import (
     auth,
@@ -140,6 +141,9 @@ async def desktop_token_middleware(request: Request, call_next):
     if path == "/health":
         return await call_next(request)
 
+    if path.startswith("/_internal/") and request.headers.get("origin") is not None:
+        return JSONResponse(status_code=403, content={"detail": "Desktop Main access is required.", "code": "DESKTOP_ACCESS_DENIED"})
+
     if not token_configured:
         return JSONResponse(
             status_code=503,
@@ -215,6 +219,7 @@ app.add_exception_handler(DatabaseCompatibilityError, database_compatibility_han
 app.include_router(system.router)
 app.include_router(setup.router)
 app.include_router(backups.router)
+app.include_router(backups.internal_router)
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(store_settings.router)
@@ -268,8 +273,7 @@ def health_check(
         )
 
     try:
-        engine = get_engine()
-        with engine.connect() as conn:
+        with track_db_request(), get_engine().connect() as conn:
             conn.execute(text("SELECT 1"))
         db_state_label = "connected"
         if boot is not None and boot.database_status == "needs_setup":

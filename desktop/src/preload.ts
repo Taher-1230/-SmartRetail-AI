@@ -33,6 +33,7 @@ const BRIDGE_API = {
     candidateToken?: string
     confirmPhrase: 'RESTORE'
     allowDifferentInstance?: boolean
+    recoveryCredentials?: { email: string; password: string }
   }): Promise<unknown> {
     return ipcRenderer.invoke('desktop:restoreBackupExclusive', payload)
   },

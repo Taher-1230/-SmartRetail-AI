@@ -1,57 +1,59 @@
-# SmartRetail Day 5 verification report
+# SmartRetail Day 5 stabilization verification
 
 - **Review date** 2026-12-04
-- **Checked-out branch** `feature/day5-offline-desktop`
-- **Original Day 5 implementation** `3410f789d6fcf0b71c539cd331ef6905ea9760ed`
-- **Installed build reported by the user** `SmartRetail-Setup-0.2.1.exe`
+- **Feature branch** `feature/day5-offline-desktop`
+- **Baseline reviewed commit** `76b15549acb589b7fabc1b765a77ff6f6460086e`
+- **Release under test** SmartRetail `0.2.2` on Windows x64
 
-**Merge decision: held.** All checked-in regression suites pass on the corrected source. The HTTP restore failure and the desktop restore authorization and recovery gaps below leave Day 5 unready to merge.
+## Root causes and fixes
 
-## Regression results on the corrected source
-
-Windows x64, Python 3.14.3, SQLite 3.50.4, Node 24.14.0, npm 11.9.0.
-
-| Check | Observed result | Scope |
-| --- | --- | --- |
-| Backend Pytest | **31 passed**, 18 deprecation warnings | HTTP and role permissions, checkout and return idempotency, tax, WAC, CSV/XLSX, migration `0004 → 0005`, file-backed concurrency, offline setup and recovery, demo isolation with a database override, snapshots and service-level restore. |
-| Frontend Vitest | **20 passed** across two files | jsdom with mocked FastAPI, including POS, role controls, initial setup, recovery screen, and demo switching. |
-| Frontend lint and build | **Passed** | Oxlint and `tsc -b` exited 0. Vite built the application and warned that the largest minified chunk was 1,712 kB. |
-| Desktop Vitest | **9 passed** | Node-based tests for CSP refresh, loopback security, IPC origin validation, DPAPI behavior with mocks, paths, and print payloads. |
-| Desktop TypeScript lint and build | **Passed** | `tsc --noEmit` and compilation both exited 0. |
-| Separate authenticated HTTP restore check | **Failed** with `503 DRAIN_TIMEOUT` | On a temporary file-backed ledger, setup and snapshot creation succeeded. The restore request waited for its own tracked database dependency. |
-
-The isolated SQLite purchase → sale → resellable return test verified ₹3,000.00 net revenue, ₹1,000.00 gross profit, 18 units remaining, and ₹18,000.00 stock cost. This review exercised in-memory and temporary file-backed SQLite. The PostgreSQL schema guards ran, and a live PostgreSQL migration and parity rerun remain pending. The previous Day 5 report recorded an isolated PostgreSQL comparison and packaged executable smoke tests for the original implementation.
-
-The backend warnings came from Starlette's TestClient, Alembic's missing `path_separator` configuration, and SQLite's deprecated default datetime adapter. Command lines and data isolation instructions are in [AGENTS.md](../AGENTS.md).
-
-## Corrections verified in this review
-
-- Desktop Demo Mode uses its own managed SQLite database even when Real Store specifies a database URL. Desktop Main removes the configured URL and suppresses dotenv loading in the demo child process.
-- First-time setup is limited to the managed offline Real Store and records the environment from runtime settings. Startup status reads reuse the desktop startup result and reflect completed setup. Business API calls are blocked during database recovery, and a corrupt initialization marker with a missing ledger leads to recovery.
-- Cookie-authenticated mutations retain CSRF checks when a bearer header is present. Backup creation requires the current administrator role and session version.
-- Git ignore coverage now includes copied installers, database journals and restore sidecars, and local environment overrides.
-
-## Findings that prevent a merge
-
-| Finding | Evidence and impact |
+| Root cause | Fix and evidence |
 | --- | --- |
-| HTTP restore stalls during maintenance drain | `POST /api/backups/restore` returns `503 DRAIN_TIMEOUT` on a disposable ledger. The request's `get_db` dependency stays tracked until the handler returns. The service-level restore in Pytest follows a separate path. [HTTP handler](../backend/app/routers/backups.py) and [maintenance tracking](../backend/app/database.py) |
-| Native restore requires a stronger authorization and database identity check | The IPC handler validates the renderer origin and confirmation text. It has no administrator check for a ready ledger. The maintenance CLI passes no expected database instance ID, so the service's cross-instance confirmation guard lacks the target ID. Pre-login recovery also uses this IPC path. [IPC handler](../desktop/src/ipc-handlers.ts) and [maintenance CLI](../backend/desktop_entry.py) |
-| Interrupted restore needs a WAL-safe reconciliation test | Startup can replace the database with the staged file while old `-wal` or `-shm` sidecars still exist. The automated suite exercises a successful swap. It does not cover interruption between renaming the old file and removing its sidecars. [Startup reconciliation](../backend/app/services/sqlite_bootstrap.py) and [restore service](../backend/app/services/backup_service.py) |
+| The HTTP restore's database dependency stayed registered during its own maintenance drain. Closing the SQLAlchemy session did not close the request tracking scope. | Authenticate and revalidate the administrator inside the tracked scope, release the session, then claim exclusive maintenance. The authenticated file-backed request returned HTTP 200, retained newer records in the safety snapshot, reopened the restored ledger, and revoked the pre-restore session. Separate tests held an active write, rejected new work and another restore, and confirmed the gate clears on drain timeout. |
+| Native restore trusted renderer origin and confirmation without checking the operator. The maintenance CLI lacked the active database instance ID. | Main checks the calling top frame and obtains the HTTP-only cookie from the dedicated Chromium partition. The backend issues a one-use authorization. The CLI rechecks the live administrator under the OS ledger lock and validates source path, checksum, workspace, schema, and identity. Tests cover anonymous, employee, expired, revoked, wrong-launch and cross-environment requests, replay, and confirmation. Missing or corrupted ledgers use rate-limited backup administrator authentication. A new workspace import requires explicit confirmation. |
+| An interrupted swap could pair old WAL or SHM files with a replacement database during startup. | SQLite checkpoints and leaves WAL mode before the atomic swap. The restore service verifies the staged database and pre-restore snapshot, records durable progress, and confirms the installed SQLite integrity, foreign keys, schema, and identity. Seven fault-injection tests restarted the application after successive durable boundaries. Active or unexplained sidecars are preserved. |
+| An older backup can contain the same account or earlier session versions. | A new persistent workspace session epoch revokes older JWTs across HTTP restore and the native backend restart. |
 
-The desktop npm audit reported 13 affected packages, including 4 high and 2 critical results across runtime, test, and packaging dependencies. The locked Electron runtime is `35.7.5` and was flagged as high severity. Zod was also flagged as high severity. Vitest and tinypool accounted for the critical entries. The frontend production-dependency audit returned zero findings.
+[Restore state machine](BACKUP_RESTORE_GUIDE.md) · [Authenticated restore tests](../backend/tests/test_restore_stabilization.py) · [Native IPC tests](../desktop/tests/restore.test.ts)
 
-Automatic backup runs as a catch-up check on launch. A desktop session left open across days has no periodic backup scheduler in this version.
+## Test results
 
-## Installer and Git evidence
+| Suite | Observed result |
+| --- | --- |
+| Backend Pytest with live PostgreSQL | **60 passed**, including 28 restore stabilization tests and one exact financial parity test. There were 78 deprecation warnings from Starlette, Alembic, and SQLite's datetime adapter. |
+| Frontend Vitest | **20 passed** across two suites. Oxlint, TypeScript, and the production build passed. Vite warned about the 1.71 MB minified chunk. |
+| Desktop Vitest | **16 passed** across two suites, including seven native authorization and lifecycle tests. TypeScript lint and compilation passed. Vite flagged future native loading of the existing CommonJS test config. |
 
-- Existing installer `SmartRetail-Setup-0.2.1.exe` is 118,278,114 bytes. Its SHA-256 matches its sidecar and the original report: `04a14d55ac0a8d15bef9662293867d90138c2583316f6a2e47041ac029f81ac3`. Authenticode reported `NotSigned`. The unpacked resource tree passed a filename check for private configuration, databases, logs, backups, and test files.
-- The installer belongs to the earlier Day 5 source. A fresh PyInstaller and NSIS build and packaged GUI run of the corrected source remain pending.
-- The Git index and reachable history passed the sensitive-path and credential-pattern audit. Matched values were public demo/test fixtures or placeholders. The review used temporary test ledgers and left business databases untouched.
-- GitHub `origin/main` and the remote `feature/day5-offline-sqlite` both pointed to `658c0ead05f882a80ab7120191687926e1302715` at review. The local `feature/day5-offline-desktop` branch had no matching branch on the configured remote.
+PostgreSQL 17.12 and SQLite 3.50.4 both reached Alembic revision `0005`. Purchasing 20 travel bags at ₹1,000, selling three at ₹1,500, and accepting one resellable return produced ₹3,000.00 net revenue, ₹1,000.00 gross profit, 18 units remaining, and ₹18,000.00 inventory cost on both engines. The test compared exact Decimal totals, checked SQLite integer and PostgreSQL numeric storage, and verified the disposable PostgreSQL `public` schema held no application tables. The temporary loopback server was stopped. Supabase and business data were outside the test scope. [Live parity test](../backend/tests/test_postgresql_sqlite_parity.py)
 
-## Manual evidence and Day 7
+## Dependency security
 
-The user confirmed installation, Demo Mode login, environment switching, product creation, barcode generation, and purchase management in Windows installer `0.2.1`.
+| Package | Before | 0.2.2 | Scope |
+| --- | --- | --- | --- |
+| Electron | 35.7.5 | 45.6.1 | Shipped runtime |
+| Zod | 3.25.76 | 4.6.7 | Shipped IPC validation |
+| Electron Builder | 26.18.0 | 26.18.0 | Build tooling |
+| Vitest | 3.2.7 | 5.1.2 | Test tooling |
 
-Day 7 acceptance is pending for clean install and upgrade with offline restart persistence, real-store onboarding and recovery-code handling, complete POS checkout and returns, backup and interrupted-restore recovery, thermal and A4 printing and labels, and physical USB scanner operation. Use disposable test ledgers for restore and failure-path verification. Day 6 remains pending the Day 5 merge decision.
+Host Node 24.14.0 and npm 11.9.0 were used. Electron 45 omits default-printer and status fields from printer discovery. The bridge preserves the fields when the API reports them. The OS still provides the default printer at print time.
+
+- Reviewed Electron advisories included context isolation for apps exposing Promise-returning preload functions to untrusted content (`<39.8.9` on the old line), offscreen rendering when child windows are permitted (`<39.8.1`), asynchronous handlers for fullscreen and pointer or keyboard lock requests (`<38.8.6`), and the certificate mitigation for interceptable TLS connections (`<42.11.16`). SmartRetail loads local content, denies child windows, and handles permission denial synchronously. Electron 45.6.1 falls outside the audited affected ranges. [Context isolation](https://github.com/advisories/GHSA-h7rp-cf8h-j98x) · [Offscreen windows](https://github.com/advisories/GHSA-532v-xpq5-8h95) · [Permission callbacks](https://github.com/advisories/GHSA-8337-3p73-46f4) · [TLS certificate mitigation](https://github.com/advisories/GHSA-jr5w-w6x2-84p9)
+- Zod `<4.6.6` can exhaust memory when validating oversized constrained collections. The release uses Zod 4.6.7 and the native IPC suite passed. [Zod advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+- The frontend and desktop production dependency audits each returned zero findings. The full desktop audit returned one high and six moderate entries. The remaining high severity entry was `tar@7.5.24` in packaging tooling, including archive handling advisories with fixes through `8.0.2`. The moderate entries came from `minimatch` and its consumers in the Electron Builder dependency chain. Builds use the checked-in lockfile and official release archives. [Windows archive handling](https://github.com/advisories/GHSA-mpg7-vg3p-wc3f) · [Minimatch advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) · [Minimatch advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+
+## Installer and packaged checks
+
+- **Installer** `desktop/dist-installer/SmartRetail-Setup-0.2.2.exe`, 149,634,656 bytes, Windows x64. SHA-256 `1a28f20ba39ae6d10868ca7608464c4daa8941747a847dab8953da8937a2f5cb` matches the checksum sidecar. Authenticode reported `NotSigned`.
+- Fresh Vite, PyInstaller 6.22.3, Electron TypeScript, and NSIS stages passed. The NSIS application ID remains `com.jantacreation.smartretail` and uninstall preserves AppData. We extracted the actual installer and confirmed that its SmartRetail executable, app.asar, and compiled backend matched the build output byte for byte.
+- The compiled backend passed HMAC health proof, fresh setup, authenticated HTTP restore, session revocation, relogin, and graceful shutdown. The packaged Electron GUI signed into ledgers created by the compiled 0.2.1 backend, confirmed Real Store and Demo records were preserved and separate, rejected anonymous and employee restores, and completed an administrator restore with relogin and SQLite integrity checks.
+- The first packaged run exceeded the graceful-shutdown deadline and exited the restore flow before launching maintenance. The extracted-payload rerun and three more fresh-workspace runs passed. The initial delay did not recur. The injected shutdown-timeout test verifies that a timeout prevents the restore executable from running.
+- The unpacked resources and app.asar passed the sensitive filename check. app.asar contained Zod 4.6.7 as the sole packaged desktop Node dependency. Electron Builder, tar, minimatch, and Vitest were absent from the runtime payload. The actual app reported Electron 45.6.1.
+- The tested upgrade opened both durable 0.2.1 ledgers through the packaged 0.2.2 runtime on a disposable root. Windows installer registration and in-place upgrade on an installed workstation are deferred to Day 7. [Package smoke runner](../tests/packaged_desktop_smoke.py)
+
+The required source, isolation, shipped-dependency, and runtime checks cleared the Day 5 merge gate.
+
+## Manual acceptance
+
+The user previously confirmed installation, demo login, environment switching, product creation, barcode generation, and purchase management in Windows build `0.2.1`.
+
+Day 7 retains Windows installer registration and upgrade, real-store onboarding, full offline billing and returns, restart persistence, hardware printing and barcode alignment, USB scanner testing, and backup recovery drills.

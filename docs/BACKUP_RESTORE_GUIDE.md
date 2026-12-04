@@ -1,66 +1,30 @@
-# SmartRetail — Offline Backup & Atomic Restore Guide
+# SmartRetail offline backup and restore
 
-SmartRetail uses SQLite's **Online Backup API** (`sqlite3.Connection.backup()`) with SHA-256 verification. The [Day 5 verification report](DAY5_TEST_REPORT.md#findings-that-prevent-a-merge) documents the restore limitations. Use a disposable ledger to verify restore behavior.
+Managed desktop SQLite creates consistent snapshots with SQLite's Online Backup API. A managed snapshot includes a `.db.meta.json` sidecar with its SHA-256 checksum, environment, database instance ID, schema revision, and record counts. Keep these two files together when copying a backup. Treat the files as private store data.
 
----
+## Creating and verifying a backup
 
-## 1. Where Backups Are Stored
+- In an initialized store, an administrator can create a snapshot under **Settings → Local SQLite Backups → Create Backup Now**. The optional external folder is a secondary copy. Automatic catch-up runs on application launch when enabled and the last backup predates the current UTC date.
+- Real Store backups are kept under `%LOCALAPPDATA%\SmartRetail\app\backups`. Demo backups are under `app\demo\backups`. Their workspaces use separate databases, metadata, restore authorization, and session state.
+- **Verify** checks a copy of the selected file under the workspace staging directory. Restore uses those same validated bytes. Verification checks the checksum when a sidecar is present, SQLite integrity, foreign keys, the SmartRetail schema and required columns, the environment, the database instance ID, and the initial administrator. Select standalone snapshots. A live database and its WAL files belong together.
+- This release accepts initialized revision `0005_day5_sqlite_and_offline_ops` snapshots. Older schema and unknown-format files are rejected for recovery review.
 
-| Environment | Primary Managed Backups Directory | Optional Secondary Directory |
-| --- | --- | --- |
-| **Production (Installed App)** | `%LOCALAPPDATA%\SmartRetail\app\backups\` | Admin-configured `customBackupDir` (e.g., USB drive / `D:\SmartRetailBackups`) |
-| **Isolated Demo Mode** | `%LOCALAPPDATA%\SmartRetail\app\demo\backups\` | Not shared with production |
+## Authorizing a restore
 
-Each backup creates:
-- `smartretail-<environment>-<trigger>-<UTC timestamp>-<id>.db`
-- A corresponding `.db.meta.json` sidecar containing the snapshot SHA-256 and ledger metadata.
+1. In **Settings**, sign in as an active administrator, choose a snapshot for the current store, and type `RESTORE`. The current ledger and the backup must have the same database instance ID. Backups from another workspace are rejected.
+2. If the original ledger is missing or corrupt, the recovery screen asks for the email and password of an administrator in the verified snapshot. Use the password as it was when the snapshot was created. The restored backup must match the existing workspace's recorded identity.
+3. To move the business to a new computer, open **Restore Backup** during first-time setup in an unused Real Store workspace. Verify the backup, enter the backup administrator credentials, and type `RESTORE` to authorize importing that ledger. Restore preserves the original store identity. An initialized workspace cannot be used for this import.
 
-Common trigger values include `MANUAL`, `CATCH_UP`, `PRE_MIGRATION`, and `PRE_RESTORE`.
+Electron Main validates the calling frame and resolves managed paths or the file selected in the native picker. The backend authorizes the session or the backed-up administrator and issues a short-lived, single-use permit bound to the launch token, workspace, source path, and verified checksum. The maintenance executable checks the permit under the ledger lock after FastAPI shuts down. A revoked or expired administrator session cannot authorize the swap. The trusted authorization route is reserved for Electron Main.
 
----
+## Restore state and restart recovery
 
-## 2. Creating & Automating Backups
+| Stage | Durable state and behavior |
+| --- | --- |
+| Quiesce | HTTP restore authenticates with a tracked request session, closes it, blocks new database work, and drains admitted operations. Native restore waits for graceful backend exit. The OS lock excludes another backend or maintenance process for the same ledger. A timeout preserves the active database and releases the HTTP maintenance gate. |
+| Prepare | The service verifies the detached candidate, checks target identity, and tells SQLite to checkpoint its WAL and leave WAL mode before replacing files. If another connection prevents exclusive access, the restore is refused. The service verifies a pre-restore SQLite safety snapshot. For an already-corrupt standalone file it preserves the original bytes as a forensic copy. |
+| Record and replace | `config/restore-pending.json` records the original and replacement digests and the reference to the safety snapshot. A new durable session epoch invalidates pre-restore JWTs. The checked replacement is swapped into the live path atomically, with write-through requested on Windows. |
+| Verify and reopen | The service checks the installed digest, ledger identity, schema, integrity, and foreign keys. It updates the initialization record, retires the progress file, and reopens on the next request or process restart. SQLite returns to WAL mode on the next application connection. |
+| Recover on startup | Matching bytes identify whether the swap happened. Startup can keep the valid original, finalize the verified replacement, or install a verified staged candidate or safety snapshot if the target is missing. Unexpected file changes, unrecognized legacy progress records, or unexplained sidecars are preserved and leave the workspace in recovery. |
 
-1. **Automatic Launch Backup & Catch-Up (`autoBackupEnabled = true` by default):**
-   - Runs at desktop startup via `backup_service.maybe_run_catchup_backup` when the last backup predates the current UTC date.
-   - Automatically copies to `customBackupDir` if configured and accessible.
-   - Applies automatic retention to managed catch-up and automatic snapshots. The default is `14`. Manual and pre-restore snapshots are outside that pruning path.
-2. **Manual Backup Anytime (Admin Only):**
-   - Open **Settings → Local SQLite Backups, Staged Restore & Environment Mode → Create Backup Now**.
-   - Click **Browse** next to **External Backup Folder** to select a USB drive or external folder via native Windows Explorer dialog, then click **Save Policy**.
-
----
-
-## 3. Verifying a Backup Without Modifying Live Data
-
-- **In UI:** Click **Verify** beside any local snapshot (`POST /api/backups/verify`) or **Verify & Restore External .db File...** (Electron native file picker → `--verify-backup`).
-- SmartRetail copies the candidate file into `staging/`, checks:
-  1. SHA-256 checksum (if sidecar JSON exists).
-  2. Valid SQLite 3 database header (`SQLite format 3`).
-  3. `PRAGMA integrity_check` (`ok`) and `PRAGMA foreign_key_check` (`0` violations).
-  4. Environment match (`production` backups cannot restore into `demo`, and `demo` backups are rejected in `production`).
-  5. Alembic `alembic_version` and `store_settings.db_instance_id` compatibility.
-  6. Core business table existence (`users`, `store_settings`, `products`, `sales`) and live record counts.
-
----
-
-## 4. Exclusive Staged Atomic Restore Workflow
-
-The desktop path stops the local backend before starting its maintenance process.
-
-1. **User Confirmation:** Admin selects a verified local snapshot or external `.db` file and must explicitly type `RESTORE` (plus confirm cross-instance checkbox if moving from another computer).
-2. **Engine Shutdown & Session Wipe (`desktop/src/ipc-handlers.ts`):**
-   - Electron Main stops the local FastAPI process cleanly via `POST /_internal/shutdown` (verified zero child locks remain).
-   - Clears `HttpOnly` auth cookies in Electron session storage so pre-restore sessions cannot persist.
-3. **Exclusive Staged Swap (`desktop_entry.py --restore-file` → `execute_staged_atomic_restore`):**
-   - Re-verifies the candidate inside `staging/`.
-   - Saves a **Pre-Restore Safety Backup** (`PRE_RESTORE`) of the current live database before touching it.
-   - Writes `config/restore-pending.json` crash-recovery sentinel, swaps the staging file atomically onto `smartretail.db` (removing stale `-wal`/`-shm` sidecars), updates `db-state.json`, invalidates active user `token_version`s if needed, and removes `restore-pending.json`.
-   - Startup detects `restore-pending.json` and attempts to reconcile a staged or previous database. The interrupted-swap behavior with WAL sidecars remains an open Day 5 finding.
-4. **Clean Restart:** Electron starts FastAPI again cleanly and prompts administrator sign-in against the restored data.
-
----
-
-## 5. Missing or Damaged Database Recovery (`RecoveryScreen`)
-
-If `smartretail.db` is missing or fails startup integrity checks after initial setup (`db-state.json` confirms prior initialization), SmartRetail enters `recovery_required` instead of silently creating a blank database. Follow the on-screen **Database Recovery Required** screen to restore the latest verified AppData backup or browse an external USB `.db` backup.
+**Preserve the managed files if recovery stops.** The restore implementation delegates checkpointing to SQLite and leaves unresolved WAL, SHM, and journal files in place. Keep the safety snapshot and recorded progress with the ledger until recovery is resolved. See the [Day 5 verification report](DAY5_TEST_REPORT.md).

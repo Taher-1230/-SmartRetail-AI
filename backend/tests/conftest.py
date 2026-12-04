@@ -1,4 +1,5 @@
 import os
+import sqlite3
 from collections.abc import Generator
 
 import pytest
@@ -30,6 +31,8 @@ if not _boot_settings.database_url.startswith("sqlite+pysqlite:///:memory:"):
 
 @event.listens_for(Engine, "connect")
 def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+    if not isinstance(dbapi_connection, sqlite3.Connection):
+        return
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()

@@ -40,7 +40,7 @@ In development mode:
 
 ---
 
-## 4. Reproducible Production Build (`SmartRetail-Setup-0.2.1.exe`)
+## 4. Reproducible Production Build (`SmartRetail-Setup-0.2.2.exe`)
 
 ### Step A — Freeze FastAPI Backend Only (Optional Standalone Check)
 ```powershell
@@ -56,22 +56,32 @@ Executes four clean stages:
 1. Builds `frontend/dist` (`npm --prefix frontend run build`) with offline fonts and zero external Google Fonts CDNs.
 2. Freezes `backend/dist/smartretail-backend/smartretail-backend.exe` via `scripts/build-backend.ps1`.
 3. Compiles Electron TypeScript (`npm --prefix desktop run build`).
-4. Packages NSIS x64 installer (`desktop/electron-builder.yml`) reading the version dynamically from `desktop/package.json` (`0.2.1`) and outputs:
-   - `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe`
-   - `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe.sha256`
+4. Packages NSIS x64 installer (`desktop/electron-builder.yml`) reading the version dynamically from `desktop/package.json` (`0.2.2`) and outputs:
+   - `desktop/dist-installer/SmartRetail-Setup-0.2.2.exe`
+   - `desktop/dist-installer/SmartRetail-Setup-0.2.2.exe.sha256`
 
 To verify installer integrity:
 ```powershell
-Get-Content desktop\dist-installer\SmartRetail-Setup-0.2.1.exe.sha256
-Get-FileHash -Algorithm SHA256 desktop\dist-installer\SmartRetail-Setup-0.2.1.exe
+Get-Content desktop\dist-installer\SmartRetail-Setup-0.2.2.exe.sha256
+Get-FileHash -Algorithm SHA256 desktop\dist-installer\SmartRetail-Setup-0.2.2.exe
 ```
 
 ---
 
 ## 5. Packaged Configuration & Security Notes
 
-- **Zero Bundled Credentials & Automatic Offline SQLite:** Neither `.env` nor database URLs/keys are packaged inside the installer. In Day 5 (`0.2.1`), when no `database.json` override is present, SmartRetail automatically initializes offline SQLite (`%LOCALAPPDATA%\SmartRetail\app\data\smartretail.db`) via Alembic `0001`–`0005` and opens the 5-step **Offline Store Setup Wizard**.
+- **Zero Bundled Credentials & Automatic Offline SQLite:** Neither `.env` nor database URLs/keys are packaged inside the installer. In Day 5 (`0.2.2`), when no `database.json` override is present, SmartRetail automatically initializes offline SQLite (`%LOCALAPPDATA%\SmartRetail\app\data\smartretail.db`) via Alembic `0001`–`0005` and opens the 5-step **Offline Store Setup Wizard**.
 - **Windows DPAPI Session Signing:** Per-environment JWT signing secrets (`jwt-secret-production.dpapi`, `jwt-secret-demo.dpapi`) are encrypted via Electron `safeStorage` (Windows DPAPI) inside `%LOCALAPPDATA%\SmartRetail\app\config\`; packaged mode requires DPAPI availability.
 - **Optional PostgreSQL Override (`database.json`):** Advanced setups targeting an external PostgreSQL server can place `{"databaseUrl": "postgresql+psycopg://..."}` inside `%LOCALAPPDATA%\SmartRetail\app\config\database.json`. This applies to Real Store. Demo Mode uses its own managed SQLite database.
-- **Installer Behavior:** NSIS per-user installation (`perMachine: false`), Desktop & Start Menu shortcuts, and `deleteAppDataOnUninstall: false` so shop data, printer preferences, backups, and logs survive `0.1.0 → 0.2.1` upgrades and uninstalls.
-- **Unsigned Installer Caveat:** `SmartRetail-Setup-0.2.1.exe` is unsigned. Windows SmartScreen may prompt during installation.
+- **Installer Behavior:** NSIS per-user installation (`perMachine: false`), Desktop & Start Menu shortcuts, and `deleteAppDataOnUninstall: false` so shop data, printer preferences, backups, and logs survive `0.2.1 → 0.2.2` upgrades and uninstalls.
+- **Unsigned Installer Caveat:** `SmartRetail-Setup-0.2.2.exe` is unsigned. Windows SmartScreen may prompt during installation.
+
+## Packaged tests on disposable ledgers
+
+Run the smoke runner from the repository root with the packaged directory and a preserved 0.2.1 backend and its supporting files. The runner creates its own temporary application data and Chromium profile.
+
+```powershell
+& '.\backend\.venv\Scripts\python.exe' -B tests\packaged_desktop_smoke.py --unpacked 'desktop/dist-installer/win-unpacked' --previous-backend '<preserved 0.2.1 backend directory>\smartretail-backend.exe'
+```
+
+See the [Day 5 verification report](DAY5_TEST_REPORT.md).

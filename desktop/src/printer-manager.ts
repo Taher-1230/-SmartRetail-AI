@@ -8,8 +8,8 @@ export interface DesktopPrinterInfo {
   name: string
   displayName: string
   description: string
-  isDefault: boolean
-  status: number
+  isDefault?: boolean
+  status?: number
 }
 
 export const InvoicePrintPayloadSchema = z.object({
@@ -227,8 +227,9 @@ export async function listWindowsPrinters(win: BrowserWindow): Promise<DesktopPr
     name: p.name,
     displayName: p.displayName || p.name,
     description: p.description || '',
-    isDefault: Boolean(p.isDefault),
-    status: Number(p.status ?? 0),
+    // Electron 45 omits legacy printer status fields. The OS still supplies its default for printing.
+    ...('isDefault' in p && typeof p.isDefault === 'boolean' ? { isDefault: p.isDefault } : {}),
+    ...('status' in p && typeof p.status === 'number' ? { status: p.status } : {}),
   }))
 }
 
