@@ -11,7 +11,23 @@ export type ProductCategory = string
 
 export type StockStatus = 'in_stock' | 'low_stock' | 'out_of_stock'
 
-export type PaymentMethod = 'Cash' | 'UPI' | 'Card'
+export type PaymentMethod = 'Cash' | 'UPI' | 'Card' | 'BankTransfer'
+export type SalePaymentMethod = PaymentMethod | 'Split' | 'Credit'
+export type RefundMethod = PaymentMethod | 'Split' | 'Receivable' | 'Pending'
+
+export interface TenderInput {
+  method: PaymentMethod
+  amount: string
+  cashTendered?: string
+}
+
+export interface SaleSettlement {
+  status: 'HISTORICAL' | 'PAID' | 'PARTIAL' | 'UNPAID'
+  received: string | null
+  outstanding: string | null
+  receivableReduction: string | null
+  dueDate: string | null
+}
 
 export type DateRangePreset = '7d' | '30d' | '90d' | 'all'
 
@@ -179,7 +195,14 @@ export interface Transaction {
   createdAt: string
   customerName: string
   customerPhone?: string | null
-  paymentMethod: PaymentMethod
+  customerId?: string | null
+  customerReferenceSnapshot?: string | null
+  customerAddressSnapshot?: string | null
+  customerGstinSnapshot?: string | null
+  customerTypeSnapshot?: string | null
+  settlement?: SaleSettlement | null
+  initialPayments?: TenderInput[]
+  paymentMethod: SalePaymentMethod
   billType: BillType
   discountMode?: DiscountMode
   extraDiscountInput?: number
@@ -512,7 +535,8 @@ export interface ReturnableSaleLookup {
   saleId: string
   invoiceNumber: string
   customerName: string
-  paymentMethod: PaymentMethod
+  paymentMethod: SalePaymentMethod
+  settlement?: SaleSettlement | null
   totalAmount: number
   createdAt: string
   items: ReturnableSaleItem[]
@@ -537,7 +561,10 @@ export interface SalesReturn {
   saleId: string
   invoiceNumber: string
   processedByName: string
-  refundMethod: PaymentMethod
+  refundMethod: RefundMethod
+  receivableReduction?: string | null
+  refundedAmount?: string | null
+  refundOutstanding?: string | null
   reason: string
   subtotalRefund: number
   taxRefund: number
@@ -549,7 +576,8 @@ export interface SalesReturn {
 
 export interface SalesReturnCreateInput {
   saleId: string
-  refundMethod: PaymentMethod
+  refundMethod?: PaymentMethod
+  refundPayments?: TenderInput[]
   reason: string
   idempotencyKey?: string
   items: Array<{

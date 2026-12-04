@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
@@ -8,10 +9,10 @@ from app.database import get_db, run_in_write_transaction
 from app.dependencies.auth import get_current_claims, get_current_user, require_admin, require_admin_claims, revalidate_actor
 from app.models.user import User
 from app.schemas.finance import (
-    CustomerCreate, CustomerRead, CustomerUpdate, FinancialSettingsWrite,
+    CollectionInput, CustomerCreate, CustomerRead, CustomerStatement, CustomerUpdate, FinancialSettingsWrite, PaymentRead, RefundInput,
     LegacyReconciliationRead, LegacyReconciliationWrite,
 )
-from app.services import customer_service, journal_service, legacy_finance_service
+from app.services import customer_service, customer_statement_service, journal_service, legacy_finance_service, receivable_service
 from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api", tags=["Business"])
@@ -90,3 +91,27 @@ def record_reconciliation(
     claims: TokenClaims = Depends(require_admin_claims), db: Session = Depends(get_db),
 ) -> LegacyReconciliationRead:
     return legacy_finance_service.record_reconciliation(db, payload, request_key, claims=claims)
+
+
+@router.get("/customers/{customer_id}/statement", response_model=CustomerStatement)
+def get_customer_statement(
+    customer_id: UUID, start: date | None = None, end: date | None = None,
+    actor: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> CustomerStatement:
+    return customer_statement_service.customer_statement(db, actor, customer_id, start=start, end=end)
+
+
+@router.post("/customers/{customer_id}/collections", response_model=PaymentRead, status_code=201)
+def record_collection(
+    customer_id: UUID, payload: CollectionInput, request_key: RequestKey,
+    claims: TokenClaims = Depends(get_current_claims), db: Session = Depends(get_db),
+) -> PaymentRead:
+    return receivable_service.record_collection(db, customer_id, payload, request_key, claims=claims)
+
+
+@router.post("/returns/{return_id}/refunds", response_model=PaymentRead, status_code=201)
+def record_refund(
+    return_id: UUID, payload: RefundInput, request_key: RequestKey,
+    claims: TokenClaims = Depends(require_admin_claims), db: Session = Depends(get_db),
+) -> PaymentRead:
+    return receivable_service.record_refund(db, return_id, payload, request_key, claims=claims)

@@ -101,7 +101,16 @@ export function buildInvoicePdf(
   if (txn.customerPhone) {
     metaRows.push(['Phone', txn.customerPhone])
   }
-  metaRows.push(['Payment', txn.paymentMethod])
+  metaRows.push(['Payment', txn.paymentMethod === 'BankTransfer' ? 'Bank transfer' : txn.paymentMethod])
+  for (const tender of txn.initialPayments ?? []) {
+    metaRows.push([tender.method === 'BankTransfer' ? 'Bank transfer' : tender.method, formatPdfMoney(Number(tender.amount))])
+  }
+  if (txn.customerAddressSnapshot) metaRows.push(['Address', txn.customerAddressSnapshot])
+  if (txn.customerGstinSnapshot) metaRows.push(['GSTIN', txn.customerGstinSnapshot])
+  if (txn.settlement?.status !== 'HISTORICAL' && txn.settlement?.outstanding != null) {
+    metaRows.push(['Outstanding', formatPdfMoney(Number(txn.settlement.outstanding))])
+    if (txn.settlement.dueDate) metaRows.push(['Due date', txn.settlement.dueDate])
+  }
 
   for (const [k, v] of metaRows) {
     doc.text(`${k}:`, margin, y)

@@ -5,6 +5,7 @@ import type {
   DiscountMode,
   PaymentMethod,
   TaxSupplyType,
+  TenderInput,
   Transaction,
 } from '@/types'
 
@@ -17,6 +18,10 @@ export interface CheckoutInput {
   cashReceived?: number | null
   customerName: string
   customerPhone?: string
+  customerId?: string
+  payments?: TenderInput[]
+  paymentDueDate?: string
+  creditOverrideReason?: string
   idempotencyKey?: string
   isDemo?: boolean
 }
@@ -45,6 +50,10 @@ export const transactionService = {
       {
         customerName: input.customerName.trim() || 'Walk-in Customer',
         customerPhone: input.customerPhone?.trim() || undefined,
+        customerId: input.customerId,
+        payments: input.payments,
+        paymentDueDate: input.paymentDueDate,
+        creditOverrideReason: input.creditOverrideReason?.trim() || undefined,
         paymentMethod: input.paymentMethod,
         discountMode: input.discountMode ?? 'AMOUNT',
         extraDiscountAmount: input.extraDiscountAmount,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { CreditSettingsDialog } from '@/components/business/CreditSettingsDialog'
 import { CustomerDialog } from '@/components/business/CustomerDialog'
 import { ReconciliationDialog } from '@/components/business/ReconciliationDialog'
@@ -83,6 +84,7 @@ export function CustomersPage() {
                 {isAdmin && <TableCell><div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" variant="outline" onClick={() => setDialog({ customer })}>Edit</Button>
                   <Button size="sm" variant="ghost" onClick={() => setReconciling(customer)}>Opening balance</Button>
+                  <Link className="text-sm font-medium text-emerald-800 underline" to={'/udhaar?customerId=' + customer.id}>Statement</Link>
                 </div></TableCell>}
               </TableRow>
             ))}

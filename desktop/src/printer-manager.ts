@@ -25,6 +25,11 @@ export const InvoicePrintPayloadSchema = z.object({
   customerName: z.string().max(150),
   customerPhone: z.string().max(40).default(''),
   paymentMethod: z.string().max(32),
+  balanceDue: z.number().min(0).max(999999999.99).optional(),
+  paymentDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  tenderDetails: z.array(z.object({ method: z.string().max(32), amount: z.number().min(0).max(999999999.99) })).max(4).optional(),
+  customerAddress: z.string().max(400).optional(),
+  customerGstin: z.string().max(15).optional(),
   subtotal: z.number(),
   discountTotal: z.number(),
   taxAmount: z.number(),
@@ -155,7 +160,12 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
     <div class="row"><span>Invoice:</span><span class="bold">${escapeHtml(payload.invoiceNumber)}</span></div>
     <div class="row"><span>Date:</span><span>${escapeHtml(payload.createdAt)}</span></div>
     <div class="row"><span>Customer:</span><span>${escapeHtml(payload.customerName)}</span></div>
+    ${payload.customerAddress ? `<div class="row"><span>Address</span><span>${escapeHtml(payload.customerAddress)}</span></div>` : ''}
+    ${payload.customerGstin ? `<div class="row"><span>Customer GSTIN</span><span>${escapeHtml(payload.customerGstin)}</span></div>` : ''}
     <div class="row"><span>Mode:</span><span>${escapeHtml(payload.paymentMethod)}</span></div>
+    ${(payload.tenderDetails ?? []).map((tender) => `<div class="row"><span>${escapeHtml(tender.method)}</span><span>INR ${tender.amount.toFixed(2)}</span></div>`).join('')}
+    ${payload.balanceDue !== undefined ? `<div class="row"><span>Outstanding</span><span>INR ${payload.balanceDue.toFixed(2)}</span></div>` : ''}
+    ${payload.paymentDueDate ? `<div class="row"><span>Due date</span><span>${escapeHtml(payload.paymentDueDate)}</span></div>` : ''}
     <div class="divider"></div>
     <table>
       <thead>

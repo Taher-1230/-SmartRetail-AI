@@ -46,11 +46,13 @@ import { useApp } from '@/hooks/useApp'
 import { ApiClientError } from '@/services/apiClient'
 import { importExportService } from '@/services/importExportService'
 import { returnService } from '@/services/returnService'
+import { businessService } from '@/services/businessService'
+import { RecordPaymentDialog } from '@/components/business/RecordPaymentDialog'
 import { transactionService } from '@/services/transactionService'
 import type { DateRangePreset, SalesReturn, Transaction } from '@/types'
 import { formatIndianDateTime, formatINR } from '@/utils/formatters'
 
-export function TransactionsPage() {
+export function TransactionsPage({ initialTab = 'sales' }: { initialTab?: 'sales' | 'returns' }) {
   const { user, transactions, settings } = useApp()
   const isAdmin = user?.role === 'admin'
 
@@ -66,6 +68,8 @@ export function TransactionsPage() {
   const [returnModalOpen, setReturnModalOpen] = useState(false)
   const [returnSeedInvoice, setReturnSeedInvoice] = useState('')
   const [selectedReturn, setSelectedReturn] = useState<SalesReturn | null>(null)
+  const [refunding, setRefunding] = useState<SalesReturn | null>(null)
+  const [refundRevision, setRefundRevision] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -99,7 +103,7 @@ export function TransactionsPage() {
     return () => {
       active = false
     }
-  }, [query, paymentFilter, range, excludeDemo, transactions.length])
+  }, [query, paymentFilter, range, excludeDemo, transactions.length, refundRevision])
 
   const summary = useMemo(() => {
     const revenue = rows.reduce((sum, t) => sum + t.totalAmount, 0)
@@ -167,7 +171,7 @@ export function TransactionsPage() {
         </div>
       )}
 
-      <Tabs defaultValue="sales">
+      <Tabs defaultValue={initialTab}>
         <TabsList>
           <TabsTrigger value="sales">Sales Invoices ({rows.length})</TabsTrigger>
           <TabsTrigger value="returns">Returns & Refunds ({returnsList.length})</TabsTrigger>
@@ -303,7 +307,10 @@ export function TransactionsPage() {
                           {txn.items.length > 1 ? ` +${txn.items.length - 1} more` : ''})
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
-                          <Badge variant="secondary">{txn.paymentMethod}</Badge>
+                          <Badge variant="secondary">{txn.paymentMethod === 'BankTransfer' ? 'Bank transfer' : txn.paymentMethod}</Badge>
+                          {txn.settlement && txn.settlement.status !== 'HISTORICAL' && <p className="mt-1 text-xs text-slate-600">
+                            {txn.settlement.status === 'PAID' ? 'Settled' : formatINR(Number(txn.settlement.outstanding), true) + ' outstanding'}
+                          </p>}
                         </TableCell>
                         <TableCell className="tabular-nums whitespace-nowrap text-right font-semibold text-slate-900">
                           {formatINR(txn.totalAmount)}
@@ -481,12 +488,21 @@ export function TransactionsPage() {
                 ))}
               </div>
               <div className="flex justify-between text-sm font-bold text-slate-900">
-                <span>Total Refunded</span>
-                <span className="tabular-nums">{formatINR(selectedReturn.totalRefund)}</span>
+                <span>Total credit</span>
+                <span className="tabular-nums">{formatINR(selectedReturn.totalRefund, true)}</span>
               </div>
             </div>
           )}
+          {selectedReturn?.receivableReduction != null && <div className="text-sm text-slate-700">
+            <p>Applied to Udhaar {formatINR(Number(selectedReturn.receivableReduction), true)}</p>
+            <p>Refund paid {formatINR(Number(selectedReturn.refundedAmount), true)}</p>
+            <p>Refund pending {formatINR(Number(selectedReturn.refundOutstanding), true)}</p>
+          </div>}
           <DialogFooter className="no-print">
+            {isAdmin && selectedReturn && Number(selectedReturn.refundOutstanding) > 0 && <Button variant="outline" onClick={() => {
+              setRefunding(selectedReturn)
+              setSelectedReturn(null)
+            }}>Record refund</Button>}
             <Button variant="outline" onClick={() => setSelectedReturn(null)}>
               Close
             </Button>
@@ -497,6 +513,10 @@ export function TransactionsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {refunding?.refundOutstanding && <RecordPaymentDialog title="Record refund" reference={refunding.returnNumber}
+        eligible={refunding.refundOutstanding} requireNote onClose={() => setRefunding(null)}
+        onSaved={() => { setRefunding(null); setRefundRevision((value) => value + 1) }}
+        submit={(tender, note, key) => businessService.recordRefund(refunding.id, tender, note, key)} />}
     </div>
   )
 }

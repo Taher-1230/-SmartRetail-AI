@@ -30,9 +30,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { CustomerPicker } from '@/components/business/CustomerPicker'
 import { useApp } from '@/hooks/useApp'
 import { useToast } from '@/hooks/useToast'
 import { ApiClientError } from '@/services/apiClient'
+import type { Customer } from '@/services/businessService'
 import { productService } from '@/services/productService'
 import { storageService } from '@/services/storageService'
 import type {
@@ -41,10 +43,11 @@ import type {
   PaymentMethod,
   Product,
   TaxSupplyType,
+  TenderInput,
   Transaction,
 } from '@/types'
 import { getStockStatus } from '@/utils/calculations'
-import { formatINR } from '@/utils/formatters'
+import { businessToday, formatINR } from '@/utils/formatters'
 import { computePosPreviewTotals } from '@/utils/posCalculations'
 import { playScannerFeedback } from '@/utils/scannerAudio'
 
@@ -56,6 +59,7 @@ const PAYMENT_OPTIONS: Array<{
   { method: 'UPI', label: 'UPI (Recorded)', icon: Smartphone },
   { method: 'Card', label: 'Card (Recorded)', icon: CreditCard },
   { method: 'Cash', label: 'Cash (Recorded)', icon: Banknote },
+  { method: 'BankTransfer', label: 'Bank transfer', icon: Banknote },
 ]
 
 function createIdempotencyKey(): string {
@@ -87,6 +91,12 @@ export function PointOfSalePage() {
   const [taxSupplyType, setTaxSupplyType] = useState<TaxSupplyType>('INTRA_STATE')
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
+  const [customer, setCustomer] = useState<Customer | null>(null)
+  const [customerPicker, setCustomerPicker] = useState(false)
+  const [splitPayment, setSplitPayment] = useState(false)
+  const [tenderAmounts, setTenderAmounts] = useState<Partial<Record<PaymentMethod, string>>>({})
+  const [paymentDueDate, setPaymentDueDate] = useState('')
+  const [approvalReason, setApprovalReason] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI')
   const [cashReceivedInput, setCashReceivedInput] = useState('')
   const [isDemoTransaction, setIsDemoTransaction] = useState(false)
@@ -264,10 +274,10 @@ export function PointOfSalePage() {
   )
 
   const cashTendered = useMemo(() => {
-    if (paymentMethod !== 'Cash' || cashReceivedInput.trim() === '') return null
+    if (splitPayment || paymentMethod !== 'Cash' || cashReceivedInput.trim() === '') return null
     const parsed = Number(cashReceivedInput)
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
-  }, [paymentMethod, cashReceivedInput])
+  }, [paymentMethod, cashReceivedInput, splitPayment])
 
   const cashShortfall =
     paymentMethod === 'Cash' &&
@@ -278,6 +288,15 @@ export function PointOfSalePage() {
     paymentMethod === 'Cash' && cashTendered !== null && cashTendered >= totals.grandTotal
       ? Number((cashTendered - totals.grandTotal).toFixed(2))
       : 0
+
+  const splitTenders: TenderInput[] = PAYMENT_OPTIONS.flatMap(({ method }) => {
+    const amount = tenderAmounts[method]
+    return amount && Number(amount) > 0 ? [{ method, amount }] : []
+  })
+  const splitPaid = splitTenders.reduce((sum, tender) => sum + Math.round(Number(tender.amount) * 100), 0)
+  const splitOutstanding = Math.round(totals.grandTotal * 100) - splitPaid
+  const splitError = !splitPayment ? '' : splitOutstanding < 0 ? 'Payments exceed the bill total.' :
+    splitOutstanding > 0 && !customer ? 'Select a customer to record Udhaar.' : ''
 
   const hasStockConflict = cart.some((item) => {
     const live = products.find((p) => p.id === item.product.id)
@@ -297,7 +316,7 @@ export function PointOfSalePage() {
         e.preventDefault()
         discountInputRef.current?.focus()
       } else if (e.key === 'F9') {
-        if (cart.length > 0 && !hasStockConflict && !totals.discountError && !cashShortfall && !isCheckingOut) {
+        if (cart.length > 0 && !hasStockConflict && !totals.discountError && !cashShortfall && !splitError && !isCheckingOut) {
           e.preventDefault()
           setCheckoutConfirmOpen(true)
         }
@@ -308,12 +327,12 @@ export function PointOfSalePage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cart.length, hasStockConflict, totals.discountError, cashShortfall, isCheckingOut])
+  }, [cart.length, hasStockConflict, totals.discountError, cashShortfall, splitError, isCheckingOut])
 
   const executeCheckout = async () => {
     if (isCheckingOut) return
-    if (totals.discountError) {
-      setCheckoutError(totals.discountError)
+    if (totals.discountError || splitError) {
+      setCheckoutError(totals.discountError || splitError)
       setCheckoutConfirmOpen(false)
       return
     }
@@ -334,6 +353,10 @@ export function PointOfSalePage() {
       taxSupplyType,
       paymentMethod,
       cashReceived: cashTendered,
+      customerId: customer?.id,
+      payments: splitPayment ? splitTenders : undefined,
+      paymentDueDate: splitPayment ? paymentDueDate || undefined : undefined,
+      creditOverrideReason: splitPayment ? approvalReason || undefined : undefined,
       customerName: customerName.trim() || 'Walk-in Customer',
       customerPhone: customerPhone.trim() || undefined,
       idempotencyKey: idempotencyKeyRef.current,
@@ -355,6 +378,11 @@ export function PointOfSalePage() {
     setExtraDiscount('0')
     setCustomerName('')
     setCustomerPhone('')
+    setCustomer(null)
+    setSplitPayment(false)
+    setTenderAmounts({})
+    setPaymentDueDate('')
+    setApprovalReason('')
     setCashReceivedInput('')
     setIsDemoTransaction(false)
     resetIdempotencyKey()
@@ -362,7 +390,7 @@ export function PointOfSalePage() {
     showToast({
       variant: 'success',
       title: `Invoice ${res.data.invoiceNumber} completed`,
-      description: `Recorded ${formatINR(res.data.totalAmount)} (${paymentMethod}).`,
+      description: `Recorded ${formatINR(res.data.totalAmount, true)} (${res.data.paymentMethod}).`,
     })
   }
 
@@ -734,18 +762,32 @@ export function PointOfSalePage() {
                   </div>
                 )}
 
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setCustomerPicker(true)}>
+                    {customer ? 'Change customer' : 'Select customer'}
+                  </Button>
+                  {customer && <span className="text-xs font-medium">{customer.name} · {customer.reference}</span>}
+                  {customer && <Button size="sm" variant="ghost" onClick={() => {
+                    resetIdempotencyKey()
+                    setCustomer(null)
+                    setCustomerName('')
+                    setCustomerPhone('')
+                  }}>Clear customer</Button>}
+                </div>
+
                 <div className="space-y-1.5">
                   <Label>Recorded Payment Mode</Label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                     {PAYMENT_OPTIONS.map((opt) => {
                       const Icon = opt.icon
-                      const active = paymentMethod === opt.method
+                      const active = !splitPayment && paymentMethod === opt.method
                       return (
                         <button
                           key={opt.method}
                           type="button"
                           onClick={() => {
                             resetIdempotencyKey()
+                            setSplitPayment(false)
                             setPaymentMethod(opt.method)
                           }}
                           className={`flex flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors ${
@@ -755,14 +797,36 @@ export function PointOfSalePage() {
                           }`}
                         >
                           <Icon className="h-4 w-4" />
-                          <span>{opt.method}</span>
+                          <span>{opt.method === 'BankTransfer' ? 'Bank' : opt.method}</span>
                         </button>
                       )
                     })}
                   </div>
                 </div>
 
-                {paymentMethod === 'Cash' && (
+                <Button type="button" size="sm" variant={splitPayment ? 'default' : 'outline'} onClick={() => {
+                  resetIdempotencyKey()
+                  setSplitPayment((value) => !value)
+                }}>Split payment / Udhaar</Button>
+                {splitPayment && (
+                  <div className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
+                    {PAYMENT_OPTIONS.map(({ method }) => (
+                      <Label key={method} className="block">
+                        {method === 'BankTransfer' ? 'Bank transfer' : method} amount (₹)
+                        <Input type="number" min="0" step="0.01" value={tenderAmounts[method] ?? ''} onChange={(event) => {
+                          resetIdempotencyKey()
+                          setTenderAmounts({ ...tenderAmounts, [method]: event.target.value })
+                        }} />
+                      </Label>
+                    ))}
+                    {splitOutstanding > 0 && <Label className="block">Due date<Input type="date" min={businessToday()} value={paymentDueDate} onChange={(event) => { resetIdempotencyKey(); setPaymentDueDate(event.target.value) }} /></Label>}
+                    {isAdmin && splitOutstanding > 0 && <Label className="block">Credit approval reason<Input maxLength={500} value={approvalReason} onChange={(event) => { resetIdempotencyKey(); setApprovalReason(event.target.value) }} /></Label>}
+                    <p className="text-sm font-semibold">Udhaar {formatINR(Math.max(0, splitOutstanding) / 100, true)}</p>
+                    {splitError && <p role="alert" className="text-sm text-red-700">{splitError}</p>}
+                  </div>
+                )}
+
+                {!splitPayment && paymentMethod === 'Cash' && (
                   <div className="grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-2.5 sm:grid-cols-2">
                     <div className="space-y-1">
                       <Label htmlFor="pos-cash-received">Cash Received (₹)</Label>
@@ -853,6 +917,7 @@ export function PointOfSalePage() {
                   hasStockConflict ||
                   Boolean(totals.discountError) ||
                   cashShortfall ||
+                  Boolean(splitError) ||
                   isCheckingOut
                 }
                 onClick={() => setCheckoutConfirmOpen(true)}
@@ -881,6 +946,7 @@ export function PointOfSalePage() {
           setCart([])
           setExtraDiscount('0')
           setCashReceivedInput('')
+          setTenderAmounts({})
           resetIdempotencyKey()
           setClearCartOpen(false)
         }}
@@ -890,12 +956,19 @@ export function PointOfSalePage() {
         open={checkoutConfirmOpen}
         onOpenChange={setCheckoutConfirmOpen}
         title="Confirm & Record Checkout?"
-        description={`Confirm ${settings.isGstRegistered ? 'Tax Invoice' : 'Ordinary Retail Bill'} for ${formatINR(totals.grandTotal)} (${paymentMethod})? Stock will be deducted atomically in PostgreSQL.`}
+        description={`Confirm ${settings.isGstRegistered ? 'Tax Invoice' : 'Ordinary Retail Bill'} for ${formatINR(totals.grandTotal, true)}?`}
         confirmLabel={`Confirm ${formatINR(totals.grandTotal)}`}
         variant="default"
         onConfirm={() => void executeCheckout()}
       />
 
+      {customerPicker && <CustomerPicker isAdmin={isAdmin} allowCreate onClose={() => setCustomerPicker(false)} onSelect={(selected) => {
+        resetIdempotencyKey()
+        setCustomer(selected)
+        setCustomerName(selected.name)
+        setCustomerPhone(selected.phone)
+        setCustomerPicker(false)
+      }} />}
       <InvoicePrintModal
         open={Boolean(receiptTxn)}
         onOpenChange={(open) => {

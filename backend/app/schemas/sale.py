@@ -1,11 +1,12 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field, field_validator
 
 from app.schemas.common import CamelModel, Money
+from app.schemas.finance import PaymentRead, RequiredNote, SaleSettlement, SaleTenderLabel, TenderInput, TenderMethod
 
 
 class SaleItemInput(CamelModel):
@@ -17,7 +18,11 @@ class SaleItemInput(CamelModel):
 class SaleCreateRequest(CamelModel):
     customer_name: str = Field(default="Walk-in Customer", max_length=150)
     customer_phone: str | None = Field(default=None, max_length=30)
-    payment_method: Literal["Cash", "UPI", "Card"]
+    payment_method: TenderMethod | None = None
+    customer_id: uuid.UUID | None = None
+    payments: list[TenderInput] | None = Field(default=None, max_length=4)
+    payment_due_date: date | None = None
+    credit_override_reason: RequiredNote | None = None
     discount_mode: Literal["AMOUNT", "PERCENT"] = "AMOUNT"
     extra_discount_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=12, decimal_places=2)
     tax_supply_type: Literal["INTRA_STATE", "INTER_STATE"] = "INTRA_STATE"
@@ -70,7 +75,14 @@ class SaleRead(CamelModel):
     created_at: datetime
     customer_name: str
     customer_phone: str | None
-    payment_method: Literal["Cash", "UPI", "Card"]
+    customer_id: uuid.UUID | None = None
+    customer_reference_snapshot: str | None = None
+    customer_address_snapshot: str | None = None
+    customer_gstin_snapshot: str | None = None
+    customer_type_snapshot: str | None = None
+    settlement: SaleSettlement | None = None
+    initial_payments: list[PaymentRead] = Field(default_factory=list)
+    payment_method: SaleTenderLabel
     bill_type: Literal["TAX_INVOICE", "RETAIL_BILL", "LEGACY_DEMO"]
     discount_mode: Literal["AMOUNT", "PERCENT"]
     extra_discount_input: Money

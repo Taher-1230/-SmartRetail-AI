@@ -73,7 +73,14 @@ export function InvoicePrintModal({
     storeGstin,
     customerName: transaction.customerName,
     customerPhone: transaction.customerPhone ?? '',
-    paymentMethod: transaction.paymentMethod,
+    paymentMethod: transaction.paymentMethod === 'BankTransfer' ? 'Bank transfer' : transaction.paymentMethod,
+    balanceDue: transaction.settlement?.outstanding == null ? undefined : Number(transaction.settlement.outstanding),
+    paymentDueDate: transaction.settlement?.dueDate || undefined,
+    tenderDetails: transaction.initialPayments?.map((tender) => ({
+      method: tender.method === 'BankTransfer' ? 'Bank transfer' : tender.method, amount: Number(tender.amount),
+    })),
+    customerAddress: transaction.customerAddressSnapshot || undefined,
+    customerGstin: transaction.customerGstinSnapshot || undefined,
     subtotal: transaction.subtotal,
     discountTotal: transaction.discountTotal,
     taxAmount: transaction.taxAmount,
@@ -252,7 +259,7 @@ export function InvoicePrintModal({
             )}
             <div className="flex justify-between gap-2">
               <span className="text-slate-500">Payment Mode:</span>
-              <span className="font-medium">{transaction.paymentMethod}</span>
+              <span className="font-medium">{transaction.paymentMethod === 'BankTransfer' ? 'Bank transfer' : transaction.paymentMethod}</span>
             </div>
           </div>
 
@@ -336,6 +343,17 @@ export function InvoicePrintModal({
               <span>Grand Total</span>
               <span className="tabular-nums">{formatINR(transaction.totalAmount)}</span>
             </div>
+            {transaction.initialPayments?.map((tender) => <div key={tender.method} className="flex justify-between">
+              <span>{tender.method === 'BankTransfer' ? 'Bank transfer' : tender.method}</span>
+              <span>{formatINR(Number(tender.amount), true)}</span>
+            </div>)}
+            {transaction.settlement?.outstanding != null && (
+              <div className="flex justify-between">
+                <span>Outstanding</span>
+                <span className="font-semibold">{formatINR(Number(transaction.settlement.outstanding), true)}</span>
+              </div>
+            )}
+            {transaction.settlement?.dueDate && <p>Due {transaction.settlement.dueDate}</p>}
             {transaction.paymentMethod === 'Cash' &&
               transaction.cashReceived !== null &&
               transaction.cashReceived !== undefined && (

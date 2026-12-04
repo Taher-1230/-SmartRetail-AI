@@ -76,7 +76,10 @@ def _scenario(session: Session, schema: str | None = None) -> tuple[Decimal, Dec
                 "effectiveDate": str(business_date()), "outstanding": "1000.25",
             })
             assert opening.status_code == 201, opening.json()
-            amount, = session.execute(text("SELECT amount FROM journal_postings")).one()
+            amount, = session.execute(text(
+                "SELECT p.amount FROM journal_postings p JOIN journal_entries e ON e.id=p.entry_id "
+                "WHERE e.event_type='OPENING_BALANCE'"
+            )).one()
             kind = session.get_bind().dialect.name
             assert amount == (100025 if kind == "sqlite" else Decimal("1000.25"))
             summary = dashboard_service.get_dashboard_summary(session, range_key="30d")

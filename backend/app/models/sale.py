@@ -1,21 +1,24 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
+    Index,
     ForeignKey,
     Integer,
     String,
     Text,
     Uuid,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
-from app.utils.money import ExactMoney, ExactRate
+from app.utils.money import ExactMoney, ExactRate, ExactWacCost
 
 
 def utcnow() -> datetime:
@@ -25,7 +28,8 @@ def utcnow() -> datetime:
 class Sale(Base):
     __tablename__ = "sales"
     __table_args__ = (
-        CheckConstraint("payment_method IN ('Cash', 'UPI', 'Card')", name="ck_sales_payment_method"),
+        CheckConstraint("payment_method IN ('Cash', 'UPI', 'Card', 'BankTransfer', 'Split', 'Credit')", name="ck_sales_payment_method"),
+        Index("ix_sales_due_customer", "payment_due_date", "customer_id"),
         CheckConstraint("subtotal >= 0", name="ck_sales_subtotal_non_negative"),
         CheckConstraint("discount_total >= 0", name="ck_sales_discount_non_negative"),
         CheckConstraint("tax_amount >= 0", name="ck_sales_tax_non_negative"),
@@ -71,6 +75,10 @@ class Sale(Base):
     customer_gstin_snapshot: Mapped[str | None] = mapped_column(String(15))
     customer_type_snapshot: Mapped[str | None] = mapped_column(String(12))
     payment_method: Mapped[str] = mapped_column(String(20), nullable=False)
+    finance_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    payment_due_date: Mapped[date | None] = mapped_column(Date)
+    credit_override_reason: Mapped[str | None] = mapped_column(String(500))
+    credit_approved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     bill_type: Mapped[str] = mapped_column(String(20), nullable=False, default="RETAIL_BILL")
     discount_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="AMOUNT")
     extra_discount_input: Mapped[Decimal] = mapped_column(
@@ -121,7 +129,7 @@ class Sale(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, index=True
     )
 
-    cashier = relationship("User", back_populates="sales")
+    cashier = relationship("User", foreign_keys=[cashier_id], back_populates="sales")
     items = relationship("SaleItem", back_populates="sale", cascade="all, delete-orphan")
     stock_movements = relationship("StockMovement", back_populates="sale")
 
@@ -163,6 +171,8 @@ class SaleItem(Base):
     hsn_code_snapshot: Mapped[str | None] = mapped_column(String(16), nullable=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     unit_purchase_cost: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    unit_purchase_cost_exact: Mapped[Decimal | None] = mapped_column(ExactWacCost())
+    cost_total_snapshot: Mapped[Decimal | None] = mapped_column(ExactMoney())
     unit_selling_price: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     discount_amount: Mapped[Decimal] = mapped_column(
         ExactMoney(), nullable=False, default=Decimal("0.00")

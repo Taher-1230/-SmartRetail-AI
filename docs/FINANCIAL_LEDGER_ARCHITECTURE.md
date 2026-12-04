@@ -10,6 +10,12 @@ A payment represents one recorded tender. Payment allocations associate that amo
 
 Amounts use integer paise on SQLite and PostgreSQL `NUMERIC(12, 2)`. Business arithmetic uses `Decimal`. Inventory weighted average costs retain four decimals. Use Asia/Kolkata for effective business dates and UTC for recorded timestamps.
 
+## Sales and returns
+
+A sale debits receivables for the invoice total and credits revenue and collected GST separately. Initial tenders and later collections credit receivables and debit the respective tender account. Returns debit revenue and collected GST and credit the invoice's outstanding balance first. Remaining amounts credit refunds payable until recorded payouts settle that liability.
+
+Checkout calculates COGS from four-decimal item cost snapshots and posts each line rounded to paise. Partial returns apportion the original rounded line COGS cumulatively. This preserves the exact full reversal across multiple resellable returns. The inventory continues to retain four-decimal WAC. A damaged return preserves the original COGS.
+
 ## Historical balances
 
 The v0.2.2 migration preserves invoices, stock, costs, store identity, and administrator accounts. It adds empty journal and payment tables and the default disabled credit policy. Historical purchases have an unknown settlement status until verified. A recorded opening balance uses the opening balance account to establish a verified receivable or payable without recording a tender. Reconciliation preserves the source reference, reason, effective date, administrator, and revision chain.

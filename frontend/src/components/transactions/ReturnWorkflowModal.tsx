@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Loader2, RotateCcw, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -47,6 +47,8 @@ export function ReturnWorkflowModal({
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({})
   const [condMap, setCondMap] = useState<Record<string, ReturnCondition>>({})
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('Cash')
+  const [refundLater, setRefundLater] = useState(false)
+  const retry = useRef<{ key: string; body: string } | null>(null)
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -59,7 +61,8 @@ export function ReturnWorkflowModal({
     try {
       const data = await returnService.lookupByInvoice(invoiceQuery)
       setSaleLookup(data)
-      setRefundMethod(data.paymentMethod)
+      setRefundMethod(data.paymentMethod === 'Split' || data.paymentMethod === 'Credit' ? 'Cash' : data.paymentMethod)
+      setRefundLater(data.paymentMethod === 'Split' || data.paymentMethod === 'Credit')
       const qInit: Record<string, number> = {}
       const cInit: Record<string, ReturnCondition> = {}
       for (const item of data.items) {
@@ -94,18 +97,23 @@ export function ReturnWorkflowModal({
     setError('')
     setSubmitting(true)
     try {
-      const created = await returnService.createReturn({
+      const body = {
         saleId: saleLookup.saleId,
-        refundMethod,
+        refundMethod: refundLater ? undefined : refundMethod,
+        refundPayments: refundLater ? [] : undefined,
         reason: reason.trim(),
-        idempotencyKey: `ret-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         items: selectedLines,
-      })
+      }
+      const serialized = JSON.stringify(body)
+      const key = retry.current?.body === serialized ? retry.current.key : crypto.randomUUID()
+      retry.current = { body: serialized, key }
+      const created = await returnService.createReturn({ ...body, idempotencyKey: key })
+      retry.current = null
       await refreshAll()
       showToast({
         variant: 'success',
         title: `Return ${created.returnNumber} recorded`,
-        description: `Refunded ${formatINR(created.totalRefund)} (${created.refundMethod}).`,
+        description: `Credit ${formatINR(created.totalRefund, true)} · Paid back ${formatINR(Number(created.refundedAmount ?? created.totalRefund), true)}`,
       })
       onCompleted(created)
       onOpenChange(false)
@@ -122,7 +130,7 @@ export function ReturnWorkflowModal({
         <DialogHeader>
           <DialogTitle>Process Sales Return & Recorded Refund</DialogTitle>
           <DialogDescription>
-            Resellable returns restore product stock; damaged returns are logged separately without re-entering sellable inventory. Original sale rows remain preserved.
+            Accept a resellable or damaged return. The return first reduces any unpaid invoice balance.
           </DialogDescription>
         </DialogHeader>
 
@@ -214,7 +222,7 @@ export function ReturnWorkflowModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label htmlFor="ret-method">Recorded Refund Method</Label>
-                <Select value={refundMethod} onValueChange={(v) => setRefundMethod(v as PaymentMethod)}>
+                <Select disabled={refundLater} value={refundMethod} onValueChange={(v) => setRefundMethod(v as PaymentMethod)}>
                   <SelectTrigger id="ret-method">
                     <SelectValue />
                   </SelectTrigger>
@@ -222,9 +230,11 @@ export function ReturnWorkflowModal({
                     <SelectItem value="Cash">Cash (Recorded)</SelectItem>
                     <SelectItem value="UPI">UPI (Recorded)</SelectItem>
                     <SelectItem value="Card">Card (Recorded)</SelectItem>
+                    <SelectItem value="BankTransfer">Bank transfer</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
+              <Label className="flex items-center gap-2"><input type="checkbox" checked={refundLater} onChange={(event) => setRefundLater(event.target.checked)} /> Record any refund later</Label>
               <div className="space-y-1">
                 <Label htmlFor="ret-reason">Return Reason</Label>
                 <Input

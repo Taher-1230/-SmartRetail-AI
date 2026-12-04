@@ -18,6 +18,12 @@ Revision `0006_day6_finance` adds customer profiles, financial settings, immutab
 
 The file-backed suite exercises a ledger created with the v0.2.2 revisions, staged upgrade and restore, failed migration preservation, reconciliation retries and correction, authorization, and immutable postings. The existing PostgreSQL and SQLite parity test now also checks exact opening-balance journal storage. Backend regression verification passed 66 tests with PostgreSQL 17 on a disposable loopback server. Frontend lint and build passed with 21 tests. Desktop lint and build passed with 16 tests. Backend deprecation warnings and the frontend bundle-size warning remain. The full financial acceptance scenario and compiled v0.3.0 verification await the operational features.
 
-Next step is Milestone 2. Connect checkout and returns to the journal, enforce credit policies inside the financial transaction, and add collection allocations and customer statements.
+## Milestone 2 checkpoint
+
+Revision `0007_day6_receivables` adds payment due dates, approved credit exceptions, exact invoice cost snapshots, and the return receivable split. POS records full, split, partial and unpaid transactions. The Udhaar screen exposes receipts, statements, overdue totals and history. Returns apply an invoice credit before making the remaining amount refundable.
+
+Backend verification passed 70 tests, including the live PostgreSQL parity run. The 10 targeted foundation and receivables tests passed again after adding invoice tender details. Frontend lint and build passed with 21 tests. Desktop lint and build passed with 16 tests, including the existing print validation suite. Tests cover duplicate retries, competing credit and collection requests, payment failure rollback, and four-decimal WAC posting and return rounding.
+
+Next step is Milestone 3. Post supplier purchases and subsequent settlements under the same financial lock. Keep the verified legacy amounts and unknown payment statuses visible in supplier statements.
 
 The journal uses paired debit and credit postings with a shared exact amount. Posted references and histories are immutable. Physical cash is a separate reporting dimension. Legacy reconciliation records verified amounts with audit evidence and creates no historical tender.

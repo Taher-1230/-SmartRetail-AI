@@ -71,6 +71,7 @@ def run_financial_write(
     claims: TokenClaims | None = None,
     actor: User | None = None,
     require_admin: bool = False,
+    authorize: Callable[[User, FinancialSettings], None] | None = None,
 ) -> UUID:
     """Serialize financial writes before taking any document and stock locks."""
     environment = get_settings().active_env
@@ -78,6 +79,8 @@ def run_financial_write(
     def action(tx: Session) -> UUID:
         settings = get_financial_settings(tx, lock=True)
         user = revalidate_actor(tx, claims=claims, actor=actor, require_admin=require_admin)
+        if authorize is not None:
+            authorize(user, settings)
         if request_key is None:
             return perform(tx, user, settings)
         if not 1 <= len(request_key) <= 128 or not request_key.isascii() or not request_key.isprintable():

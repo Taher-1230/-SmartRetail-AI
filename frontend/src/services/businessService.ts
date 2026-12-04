@@ -1,4 +1,5 @@
 import { apiClient } from '@/services/apiClient'
+import type { PaymentMethod, SaleSettlement, TenderInput } from '@/types'
 
 export const creditPolicies = {
   DISABLED: 'Credit disabled',
@@ -6,6 +7,10 @@ export const creditPolicies = {
   FIXED_LIMIT: 'Fixed credit limit',
   ADMIN_APPROVAL: 'Administrator approval required',
 } as const
+
+export const tenderNames: Record<PaymentMethod, string> = {
+  Cash: 'Cash', UPI: 'UPI', Card: 'Card', BankTransfer: 'Bank transfer',
+}
 
 export type CreditPolicy = keyof typeof creditPolicies
 export type CustomerType = 'RETAIL' | 'WHOLESALE'
@@ -57,6 +62,31 @@ export type Reconciliation = ReconciliationInput & {
   supersedesId: string | null
 }
 
+export interface RecordedPayment {
+  id: string
+  reference: string
+  direction: 'IN' | 'OUT'
+  method: PaymentMethod
+  purpose: string
+  amount: string
+  recordedAt: string
+  note: string
+}
+
+export type CollectionTarget = { saleId: string } | { reconciliationId: string }
+
+export interface CustomerStatement {
+  customer: Customer
+  outstanding: string
+  overdue: string
+  salesTotal: string
+  returnsTotal: string
+  invoices: Array<{ id: string; reference: string; effectiveDate: string; total: string; settlement: SaleSettlement; overdue: boolean }>
+  returns: Array<{ id: string; reference: string; effectiveDate: string; total: string }>
+  openingBalances: Array<{ id: string; reference: string; effectiveDate: string; originalAmount: string; outstanding: string }>
+  payments: RecordedPayment[]
+}
+
 export const businessService = {
   customers(q = '', includeInactive = false, limit = 40, offset = 0, signal?: AbortSignal) {
     const params = new URLSearchParams({ q, includeInactive: String(includeInactive), limit: String(limit), offset: String(offset) })
@@ -67,6 +97,18 @@ export const businessService = {
   },
   updateCustomer(id: string, profile: CustomerProfile & CreditOverride & { isActive: boolean }) {
     return apiClient.put<Customer>('/api/customers/' + id, profile)
+  },
+  statement(customerId: string, start: string, end: string, signal?: AbortSignal) {
+    const params = new URLSearchParams()
+    if (start) params.set('start', start)
+    if (end) params.set('end', end)
+    return apiClient.get<CustomerStatement>('/api/customers/' + customerId + '/statement?' + params, signal)
+  },
+  recordCollection(customerId: string, target: CollectionTarget, tender: TenderInput, note: string, key: string) {
+    return apiClient.post<RecordedPayment>('/api/customers/' + customerId + '/collections', { ...target, tender, note }, { 'Idempotency-Key': key })
+  },
+  recordRefund(returnId: string, tender: TenderInput, note: string, key: string) {
+    return apiClient.post<RecordedPayment>('/api/returns/' + returnId + '/refunds', { tender, note }, { 'Idempotency-Key': key })
   },
   creditSettings() {
     return apiClient.get<CreditSettings>('/api/finance/settings')

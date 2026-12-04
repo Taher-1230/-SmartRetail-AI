@@ -17,7 +17,7 @@ class SalesReturn(Base):
     __tablename__ = "sales_returns"
     __table_args__ = (
         CheckConstraint(
-            "refund_method IN ('Cash', 'UPI', 'Card')",
+            "refund_method IN ('Cash', 'UPI', 'Card', 'BankTransfer', 'Split', 'Pending', 'Receivable')",
             name="ck_sales_returns_refund_method",
         ),
         CheckConstraint("subtotal_refund >= 0", name="ck_sales_returns_subtotal_non_negative"),
@@ -49,6 +49,7 @@ class SalesReturn(Base):
     )
     total_refund: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     profit_reversal: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    receivable_reduction: Mapped[Decimal | None] = mapped_column(ExactMoney())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, index=True
     )

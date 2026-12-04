@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import Field, field_validator
 
 from app.schemas.common import CamelModel, Money
+from app.schemas.finance import RefundTenderLabel, SaleSettlement, SaleTenderLabel, TenderInput, TenderMethod
 
 
 class ReturnItemInput(CamelModel):
@@ -16,7 +17,8 @@ class ReturnItemInput(CamelModel):
 
 class SalesReturnCreateRequest(CamelModel):
     sale_id: uuid.UUID
-    refund_method: Literal["Cash", "UPI", "Card"]
+    refund_method: TenderMethod | None = None
+    refund_payments: list[TenderInput] | None = Field(default=None, max_length=4)
     reason: str = Field(min_length=3, max_length=255)
     idempotency_key: str | None = Field(default=None, max_length=128)
     items: list[ReturnItemInput] = Field(min_length=1)
@@ -49,7 +51,10 @@ class SalesReturnRead(CamelModel):
     sale_id: uuid.UUID
     invoice_number: str
     processed_by_name: str
-    refund_method: Literal["Cash", "UPI", "Card"]
+    refund_method: RefundTenderLabel
+    receivable_reduction: Decimal | None = None
+    refunded_amount: Decimal | None = None
+    refund_outstanding: Decimal | None = None
     reason: str
     subtotal_refund: Money
     tax_refund: Money
@@ -75,7 +80,8 @@ class ReturnableSaleLookupRead(CamelModel):
     sale_id: uuid.UUID
     invoice_number: str
     customer_name: str
-    payment_method: Literal["Cash", "UPI", "Card"]
+    payment_method: SaleTenderLabel
+    settlement: SaleSettlement | None = None
     total_amount: Money
     created_at: datetime
     items: list[ReturnableSaleItemRead]

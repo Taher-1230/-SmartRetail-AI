@@ -17,6 +17,7 @@ import { PurchasesPage } from '@/pages/PurchasesPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SuppliersPage } from '@/pages/SuppliersPage'
 import { TransactionsPage } from '@/pages/TransactionsPage'
+import { UdhaarPage } from '@/pages/UdhaarPage'
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isBootstrapping } = useApp()
@@ -59,8 +60,10 @@ export function App() {
                 <Route path="/inventory" element={<InventoryPage />} />
                 <Route path="/suppliers" element={<SuppliersPage />} />
                 <Route path="/customers" element={<CustomersPage />} />
+                <Route path="/udhaar" element={<UdhaarPage />} />
                 <Route path="/purchases" element={<PurchasesPage />} />
-                <Route path="/transactions" element={<TransactionsPage />} />
+                <Route path="/transactions" element={<TransactionsPage key="sales" />} />
+                <Route path="/returns" element={<TransactionsPage key="returns" initialTab="returns" />} />
                 <Route path="/business-insights" element={<BusinessInsightsPage />} />
                 <Route
                   path="/ai-intelligence"

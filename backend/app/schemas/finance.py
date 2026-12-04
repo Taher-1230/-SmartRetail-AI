@@ -13,6 +13,8 @@ from app.utils.money import MAX_MONEY_ABS
 CreditPolicy = Literal["DISABLED", "UNLIMITED", "FIXED_LIMIT", "ADMIN_APPROVAL"]
 CustomerType = Literal["RETAIL", "WHOLESALE"]
 TenderMethod = Literal["Cash", "UPI", "Card", "BankTransfer"]
+SaleTenderLabel = Literal["Cash", "UPI", "Card", "BankTransfer", "Split", "Credit"]
+RefundTenderLabel = Literal["Cash", "UPI", "Card", "BankTransfer", "Split", "Pending", "Receivable"]
 Amount = Annotated[Decimal, Field(ge=0, le=MAX_MONEY_ABS, decimal_places=2)]
 PositiveAmount = Annotated[Decimal, Field(gt=0, le=MAX_MONEY_ABS, decimal_places=2)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
@@ -146,3 +148,83 @@ class LegacyReconciliationRead(LegacyReconciliationWrite):
     recorded_by_id: UUID
     recorded_at: datetime
     supersedes_id: UUID | None
+
+
+class SaleSettlement(CamelModel):
+    status: Literal["HISTORICAL", "PAID", "PARTIAL", "UNPAID"]
+    received: Decimal | None = None
+    outstanding: Decimal | None = None
+    receivable_reduction: Decimal | None = None
+    due_date: date | None = None
+
+
+class PaymentRead(CamelModel):
+    id: UUID
+    reference: str
+    direction: Literal["IN", "OUT"]
+    amount: Decimal
+    method: TenderMethod
+    purpose: str
+    customer_id: UUID | None
+    supplier_id: UUID | None
+    recorded_at: datetime
+    note: str
+
+
+class CollectionInput(CamelModel):
+    customer_id: UUID | None = None
+    sale_id: UUID | None = None
+    reconciliation_id: UUID | None = None
+    tender: TenderInput
+    note: Note = ""
+
+    @model_validator(mode="after")
+    def check_target(self) -> "CollectionInput":
+        if (self.sale_id is None) == (self.reconciliation_id is None):
+            raise ValueError("Select one invoice or verified opening balance.")
+        return self
+
+
+class RefundInput(CamelModel):
+    return_id: UUID | None = None
+    tender: TenderInput
+    note: RequiredNote
+
+
+class CustomerInvoice(CamelModel):
+    id: UUID
+    reference: str
+    effective_date: date
+    total: Decimal
+    settlement: SaleSettlement
+    overdue: bool
+    customer_type: str | None
+
+
+class CustomerReturn(CamelModel):
+    id: UUID
+    sale_id: UUID
+    reference: str
+    effective_date: date
+    total: Decimal
+    receivable_reduction: Decimal | None
+
+
+class OpeningBalance(CamelModel):
+    id: UUID
+    reference: str
+    effective_date: date
+    original_amount: Decimal
+    outstanding: Decimal
+
+
+class CustomerStatement(CamelModel):
+    customer: CustomerRead
+    outstanding: Decimal
+    overdue: Decimal
+    sales_total: Decimal
+    returns_total: Decimal
+    invoices: list[CustomerInvoice]
+    returns: list[CustomerReturn]
+    payments: list[PaymentRead]
+    opening_balances: list[OpeningBalance]

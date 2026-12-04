@@ -35,5 +35,5 @@ class User(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
-    sales = relationship("Sale", back_populates="cashier")
+    sales = relationship("Sale", foreign_keys="Sale.cashier_id", back_populates="cashier")
     stock_movements = relationship("StockMovement", back_populates="actor")

@@ -7,27 +7,43 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.database import run_in_write_transaction
-from app.dependencies.auth import revalidate_actor
+from app.config import get_settings
+from app.models.finance import FinancialSettings, Payment, PaymentAllocation
 from app.models.product import Product
 from app.models.sale import Sale, SaleItem
 from app.models.stock_movement import StockMovement
 from app.models.user import User
+from app.schemas.finance import PaymentRead
 from app.schemas.sale import SaleCreateRequest, SaleItemRead, SaleRead
-from app.services import counter_service, store_setting_service
+from app.services import counter_service, receivable_service, store_setting_service
+from app.services.customer_service import get_customer
+from app.services.journal_service import run_financial_write
+from app.utils.business_time import BUSINESS_ZONE, utc_now
 from app.utils.errors import ApiError
 from app.utils.money import q2
 from app.utils.security import TokenClaims
 from app.utils.tax import TaxLineInput, compute_sale_totals
 
 
-def to_sale_read(sale: Sale, *, include_profit: bool = True) -> SaleRead:
+def to_sale_read(db: Session, sale: Sale, *, include_profit: bool = True) -> SaleRead:
+    initial_payments = db.scalars(
+        select(Payment).join(PaymentAllocation, PaymentAllocation.payment_id == Payment.id).where(
+            PaymentAllocation.sale_id == sale.id, Payment.purpose == "SALE_TENDER",
+        ).order_by(Payment.reference)
+    ).all() if sale.finance_recorded else []
     return SaleRead(
         id=sale.id,
         invoice_number=sale.invoice_number,
         created_at=sale.created_at,
         customer_name=sale.customer_name,
         customer_phone=sale.customer_phone,
+        customer_id=sale.customer_id,
+        customer_reference_snapshot=sale.customer_reference_snapshot,
+        customer_address_snapshot=sale.customer_address_snapshot,
+        customer_gstin_snapshot=sale.customer_gstin_snapshot,
+        customer_type_snapshot=sale.customer_type_snapshot,
+        settlement=receivable_service.sale_settlement(db, sale),
+        initial_payments=[PaymentRead.model_validate(payment) for payment in initial_payments],
         payment_method=sale.payment_method,  # type: ignore[arg-type]
         bill_type=sale.bill_type,  # type: ignore[arg-type]
         discount_mode=sale.discount_mode,  # type: ignore[arg-type]
@@ -110,20 +126,17 @@ def create_sale_checkout(
 
     sorted_product_ids = sorted(requested_by_product.keys(), key=str)
 
-    def _op(tx_db: Session) -> tuple[uuid.UUID, bool]:
-        actor = revalidate_actor(tx_db, claims=claims, actor=cashier, require_admin=False)
-        include_profit = actor.role == "admin"
-
+    def _op(tx_db: Session, actor: User, financial_settings: FinancialSettings) -> uuid.UUID:
         if idempotency_key is not None:
-            existing_sale = tx_db.scalar(
-                select(Sale)
-                .options(joinedload(Sale.items), joinedload(Sale.cashier))
-                .where(Sale.idempotency_key == idempotency_key)
-            )
-            if existing_sale is not None:
-                return existing_sale.id, include_profit
+            existing_id = tx_db.scalar(select(Sale.id).where(
+                Sale.idempotency_key == idempotency_key, Sale.finance_recorded.is_(False),
+            ))
+            if existing_id is not None:
+                return existing_id
 
         store = store_setting_service.get_or_create_store_setting(tx_db)
+        customer = get_customer(tx_db, payload.customer_id, active_only=True) if payload.customer_id else None
+        is_demo_flag = actor.is_demo or get_settings().active_env == "demo" or (payload.is_demo and actor.role == "admin")
 
         stmt = (
             select(Product)
@@ -174,7 +187,7 @@ def create_sale_checkout(
             tax_inputs.append(
                 TaxLineInput(
                     unit_selling_price=product.selling_price,
-                    unit_purchase_cost=product.purchase_price,
+                    unit_purchase_cost=product.purchase_price_exact or product.purchase_price,
                     quantity=qty,
                     discount_percent=discount_pct,
                     tax_rate=product.tax_rate,
@@ -194,17 +207,23 @@ def create_sale_checkout(
         except ValueError as exc:
             raise ApiError(400, str(exc), "EXCESSIVE_DISCOUNT") from exc
 
-        cash_received_val: Decimal | None = None
-        change_returned_val: Decimal | None = None
-        if payload.payment_method == "Cash" and payload.cash_received is not None:
-            cash_received_val = q2(payload.cash_received)
-            if cash_received_val < computed.total_amount:
-                raise ApiError(
-                    400,
-                    f"Cash received ({cash_received_val}) is less than grand total ({computed.total_amount}).",
-                    "INSUFFICIENT_CASH",
-                )
-            change_returned_val = cash_received_val - computed.total_amount
+        tenders = receivable_service.normalize_tenders(
+            payload.payment_method, payload.cash_received, payload.payments, computed.total_amount,
+        )
+        remaining = computed.total_amount - sum((tender.amount for tender in tenders), Decimal("0.00"))
+        approver = receivable_service.approve_credit(
+            tx_db, actor, financial_settings, customer, remaining, payload.payment_due_date,
+            payload.credit_override_reason, is_demo=is_demo_flag,
+        )
+        cash = next((tender for tender in tenders if tender.method == "Cash"), None)
+        cash_received_val = cash.cash_tendered if cash else None
+        change_returned_val = cash_received_val - cash.amount if cash and cash_received_val is not None else None
+        if len(tenders) > 1:
+            payment_label = "Split"
+        elif tenders:
+            payment_label = tenders[0].method
+        else:
+            payment_label = (payload.payment_method or "Cash") if computed.total_amount == 0 else "Credit"
 
         sale_items: list[SaleItem] = []
         movement_records: list[tuple[Product, int, int, int]] = []
@@ -224,6 +243,8 @@ def create_sale_checkout(
                     hsn_code_snapshot=product.hsn_code,
                     quantity=qty,
                     unit_purchase_cost=product.purchase_price,
+                    unit_purchase_cost_exact=product.purchase_price_exact,
+                    cost_total_snapshot=q2((product.purchase_price_exact or product.purchase_price) * qty),
                     unit_selling_price=product.selling_price,
                     discount_amount=line.item_discount,
                     extra_discount_allocated=line.extra_discount_allocated,
@@ -239,17 +260,25 @@ def create_sale_checkout(
             )
             movement_records.append((product, prev_stock, -qty, new_stock))
 
-        now = datetime.now(timezone.utc)
-        invoice_number = counter_service.next_invoice_number(tx_db, store.invoice_prefix, now)
-        is_demo_flag = bool(payload.is_demo and actor.role == "admin")
+        now = utc_now()
+        invoice_number = counter_service.next_invoice_number(tx_db, store.invoice_prefix, now.astimezone(BUSINESS_ZONE))
 
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idempotency_key,
             cashier_id=actor.id,
-            customer_name=payload.customer_name,
-            customer_phone=payload.customer_phone,
-            payment_method=payload.payment_method,
+            customer_name=customer.name if customer else payload.customer_name,
+            customer_phone=customer.phone if customer else payload.customer_phone,
+            customer_id=customer.id if customer else None,
+            customer_reference_snapshot=customer.reference if customer else None,
+            customer_address_snapshot=customer.address if customer else None,
+            customer_gstin_snapshot=customer.gstin if customer else None,
+            customer_type_snapshot=customer.customer_type if customer else None,
+            payment_method=payment_label,
+            finance_recorded=True,
+            payment_due_date=payload.payment_due_date if remaining > 0 else None,
+            credit_override_reason=payload.credit_override_reason if approver else None,
+            credit_approved_by_id=approver,
             bill_type=computed.bill_type,
             discount_mode=payload.discount_mode,
             extra_discount_input=q2(payload.extra_discount_amount),
@@ -301,21 +330,19 @@ def create_sale_checkout(
                 )
             )
 
-        return sale.id, include_profit
+        receivable_service.post_sale(tx_db, sale, actor, tenders)
+        return sale.id
 
     try:
-        sale_id, include_profit = run_in_write_transaction(db, _op)
+        sale_id = run_financial_write(
+            db, "SALE_CHECKOUT", idempotency_key, payload, _op, claims=claims, actor=cashier,
+        )
     except IntegrityError as exc:
-        if idempotency_key is not None:
-            existing_sale = db.scalar(
-                select(Sale)
-                .options(joinedload(Sale.items), joinedload(Sale.cashier))
-                .where(Sale.idempotency_key == idempotency_key)
-            )
-            if existing_sale is not None:
-                role = claims.role if claims is not None else (cashier.role if cashier is not None else "employee")
-                return to_sale_read(existing_sale, include_profit=role == "admin")
         raise ApiError(409, "Checkout could not be completed due to a data conflict.", "CHECKOUT_CONFLICT") from exc
+
+    actor_id = claims.user_id if claims else (cashier.id if cashier else None)
+    found_actor = db.get(User, actor_id, populate_existing=True) if actor_id else None
+    include_profit = found_actor is not None and found_actor.role == "admin"
 
     created = db.scalar(
         select(Sale)
@@ -323,7 +350,7 @@ def create_sale_checkout(
         .where(Sale.id == sale_id)
     )
     assert created is not None
-    return to_sale_read(created, include_profit=include_profit)
+    return to_sale_read(db, created, include_profit=include_profit)
 
 
 def _range_cutoff(range_key: str) -> datetime | None:
@@ -371,7 +398,7 @@ def list_sales(
 
     stmt = stmt.order_by(Sale.created_at.desc())
     sales = db.scalars(stmt).unique().all()
-    return [to_sale_read(s, include_profit=include_profit) for s in sales]
+    return [to_sale_read(db, s, include_profit=include_profit) for s in sales]
 
 
 def get_sale_or_404(db: Session, sale_id: uuid.UUID, *, include_profit: bool = True) -> SaleRead:
@@ -379,7 +406,7 @@ def get_sale_or_404(db: Session, sale_id: uuid.UUID, *, include_profit: bool = T
     sale = db.scalar(stmt)
     if sale is None:
         raise ApiError(404, "Sale transaction not found.", "TRANSACTION_NOT_FOUND")
-    return to_sale_read(sale, include_profit=include_profit)
+    return to_sale_read(db, sale, include_profit=include_profit)
 
 
 def get_sale_by_invoice_or_404(db: Session, invoice_number: str) -> Sale:
