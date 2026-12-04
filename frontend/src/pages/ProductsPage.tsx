@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Ban, Barcode, Download, Edit2, Loader2, Package, Plus, Printer, Search, Upload } from 'lucide-react'
 import { BarcodePrintModal } from '@/components/products/BarcodePrintModal'
 import { ProductFormDialog } from '@/components/products/ProductFormDialog'
+import { ProductPricingDialog } from '@/components/products/ProductPricingDialog'
 import { ProductImportModal } from '@/components/products/ProductImportModal'
 import { importExportService } from '@/services/importExportService'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
@@ -54,6 +55,7 @@ export function ProductsPage() {
   const [stockFilter, setStockFilter] = useState<string>('all')
   const [formOpen, setFormOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  const [pricingProduct, setPricingProduct] = useState<Product | null>(null)
   const [formError, setFormError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
@@ -446,6 +448,7 @@ export function ProductsPage() {
                         >
                           <Edit2 className="h-4 w-4" />
                         </Button>
+                        {isAdmin && <Button size="sm" variant="ghost" onClick={() => setPricingProduct(product)}>Pricing</Button>}
                         {isAdmin && (
                           <Button
                             variant="ghost"
@@ -468,6 +471,7 @@ export function ProductsPage() {
         )}
       </Card>
 
+      {pricingProduct && <ProductPricingDialog product={pricingProduct} onClose={() => setPricingProduct(null)} />}
       <ProductFormDialog
         open={formOpen}
         onOpenChange={setFormOpen}

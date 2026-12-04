@@ -22,6 +22,9 @@ export interface CheckoutInput {
   payments?: TenderInput[]
   paymentDueDate?: string
   creditOverrideReason?: string
+  pricingApprovalReason?: string
+  expectedTotal?: string
+  priceOverrides?: Record<string, string>
   idempotencyKey?: string
   isDemo?: boolean
 }
@@ -54,6 +57,8 @@ export const transactionService = {
         payments: input.payments,
         paymentDueDate: input.paymentDueDate,
         creditOverrideReason: input.creditOverrideReason?.trim() || undefined,
+        pricingApprovalReason: input.pricingApprovalReason?.trim() || undefined,
+        expectedTotal: input.expectedTotal,
         paymentMethod: input.paymentMethod,
         discountMode: input.discountMode ?? 'AMOUNT',
         extraDiscountAmount: input.extraDiscountAmount,
@@ -65,6 +70,7 @@ export const transactionService = {
           productId: item.product.id,
           quantity: item.quantity,
           discountPercent: item.discountPercent,
+          unitPriceOverride: input.priceOverrides?.[item.product.id] || undefined,
         })),
       },
       headers,

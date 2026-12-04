@@ -78,6 +78,7 @@ class Sale(Base):
     finance_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     payment_due_date: Mapped[date | None] = mapped_column(Date)
     credit_override_reason: Mapped[str | None] = mapped_column(String(500))
+    pricing_approval_reason: Mapped[str | None] = mapped_column(String(500))
     credit_approved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     bill_type: Mapped[str] = mapped_column(String(20), nullable=False, default="RETAIL_BILL")
     discount_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="AMOUNT")
@@ -173,6 +174,7 @@ class SaleItem(Base):
     unit_purchase_cost: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     unit_purchase_cost_exact: Mapped[Decimal | None] = mapped_column(ExactWacCost())
     cost_total_snapshot: Mapped[Decimal | None] = mapped_column(ExactMoney())
+    price_source_snapshot: Mapped[str | None] = mapped_column(String(16))
     unit_selling_price: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     discount_amount: Mapped[Decimal] = mapped_column(
         ExactMoney(), nullable=False, default=Decimal("0.00")

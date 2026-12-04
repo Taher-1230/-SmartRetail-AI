@@ -1,7 +1,6 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Literal
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -15,14 +14,14 @@ from app.models.stock_movement import StockMovement
 from app.models.user import User
 from app.schemas.finance import PaymentRead
 from app.schemas.sale import SaleCreateRequest, SaleItemRead, SaleRead
-from app.services import counter_service, receivable_service, store_setting_service
+from app.services import counter_service, pricing_service, receivable_service, store_setting_service
 from app.services.customer_service import get_customer
-from app.services.journal_service import run_financial_write
+from app.services.journal_service import get_financial_settings, run_financial_write
 from app.utils.business_time import BUSINESS_ZONE, utc_now
 from app.utils.errors import ApiError
 from app.utils.money import q2
 from app.utils.security import TokenClaims
-from app.utils.tax import TaxLineInput, compute_sale_totals
+from app.schemas.pricing import PricedLine, PricingPreview
 
 
 def to_sale_read(db: Session, sale: Sale, *, include_profit: bool = True) -> SaleRead:
@@ -60,6 +59,7 @@ def to_sale_read(db: Session, sale: Sale, *, include_profit: bool = True) -> Sal
                 quantity=item.quantity,
                 unit_cost=item.unit_purchase_cost if include_profit else None,
                 unit_price=item.unit_selling_price,
+                price_source_snapshot=item.price_source_snapshot,
                 discount_amount=item.discount_amount,
                 extra_discount_allocated=item.extra_discount_allocated,
                 tax_rate=item.tax_rate_snapshot,
@@ -103,6 +103,52 @@ def to_sale_read(db: Session, sale: Sale, *, include_profit: bool = True) -> Sal
     )
 
 
+def load_priced_lines(
+    db: Session, payload: SaleCreateRequest, *, lock: bool = False,
+) -> list[pricing_service.PriceLine]:
+    grouped: dict[uuid.UUID, tuple[int, Decimal, Decimal | None]] = {}
+    for item in payload.items:
+        previous = grouped.get(item.product_id)
+        if previous is None:
+            grouped[item.product_id] = item.quantity, item.discount_percent, item.unit_price_override
+        else:
+            quantity, discount, override = previous
+            if override != item.unit_price_override:
+                raise ApiError(422, "Use the same price override for each product.", "CONFLICTING_PRICE")
+            grouped[item.product_id] = quantity + item.quantity, max(discount, item.discount_percent), override
+    stmt = select(Product).options(selectinload(Product.category)).where(
+        Product.id.in_(grouped.keys()),
+    ).order_by(Product.id).execution_options(populate_existing=True)
+    if lock and db.get_bind().dialect.name == "postgresql":
+        stmt = stmt.with_for_update(of=Product)
+    products = db.scalars(stmt).all()
+    if len(products) != len(grouped):
+        raise ApiError(404, "One or more products were not found.", "PRODUCT_NOT_FOUND")
+    items = []
+    for product in products:
+        if not product.is_active:
+            raise ApiError(400, f'Product "{product.name}" is inactive.', "INACTIVE_PRODUCT")
+        quantity, discount, override = grouped[product.id]
+        items.append(pricing_service.PriceLine(product, quantity, discount, override))
+    return items
+
+
+def preview_sale(db: Session, payload: SaleCreateRequest, actor: User) -> PricingPreview:
+    store = store_setting_service.get_or_create_store_setting(db)
+    customer = get_customer(db, payload.customer_id, active_only=True) if payload.customer_id else None
+    items = load_priced_lines(db, payload)
+    totals, prices, below_cost = pricing_service.compute_pricing(
+        db, payload, items, customer, store, actor, get_financial_settings(db), preview=True,
+    )
+    return PricingPreview(
+        lines=[PricedLine(product_id=item.product.id, unit_price=price.value, source=price.source)
+               for item, price in zip(items, prices)],
+        subtotal=totals.subtotal, discount_total=totals.discount_total, tax_amount=totals.tax_amount,
+        taxable_amount=totals.taxable_amount, total_amount=totals.total_amount, below_cost=below_cost,
+        cgst_amount=totals.cgst_amount, sgst_amount=totals.sgst_amount, igst_amount=totals.igst_amount,
+    )
+
+
 def create_sale_checkout(
     db: Session,
     payload: SaleCreateRequest,
@@ -112,19 +158,6 @@ def create_sale_checkout(
     header_idempotency_key: str | None = None,
 ) -> SaleRead:
     idempotency_key = (header_idempotency_key or payload.idempotency_key or "").strip() or None
-
-    requested_by_product: dict[uuid.UUID, tuple[int, Decimal]] = {}
-    for item in payload.items:
-        if item.product_id in requested_by_product:
-            prev_qty, prev_disc = requested_by_product[item.product_id]
-            requested_by_product[item.product_id] = (
-                prev_qty + item.quantity,
-                max(prev_disc, item.discount_percent),
-            )
-        else:
-            requested_by_product[item.product_id] = (item.quantity, item.discount_percent)
-
-    sorted_product_ids = sorted(requested_by_product.keys(), key=str)
 
     def _op(tx_db: Session, actor: User, financial_settings: FinancialSettings) -> uuid.UUID:
         if idempotency_key is not None:
@@ -138,74 +171,20 @@ def create_sale_checkout(
         customer = get_customer(tx_db, payload.customer_id, active_only=True) if payload.customer_id else None
         is_demo_flag = actor.is_demo or get_settings().active_env == "demo" or (payload.is_demo and actor.role == "admin")
 
-        stmt = (
-            select(Product)
-            .options(selectinload(Product.category))
-            .where(Product.id.in_(sorted_product_ids))
-            .order_by(Product.id)
-            .execution_options(populate_existing=True)
-        )
-        if tx_db.get_bind().dialect.name == "postgresql":
-            stmt = stmt.with_for_update(of=Product)
-
-        locked_products = tx_db.scalars(stmt).all()
-        product_map = {prod.id: prod for prod in locked_products}
-
-        if len(product_map) != len(sorted_product_ids):
-            missing = next(pid for pid in sorted_product_ids if pid not in product_map)
-            raise ApiError(404, f"Product {missing} not found.", "PRODUCT_NOT_FOUND")
-
-        tax_inputs: list[TaxLineInput] = []
-        ordered_products: list[tuple[Product, int]] = []
-        store_mode: Literal["EXCLUSIVE", "INCLUSIVE"] = (
-            "INCLUSIVE" if store.tax_pricing_mode == "INCLUSIVE" else "EXCLUSIVE"
-        )
-
-        for pid in sorted_product_ids:
-            product = product_map[pid]
-            qty, discount_pct = requested_by_product[pid]
-
-            if not product.is_active:
-                raise ApiError(
-                    400,
-                    f'Product "{product.name}" is inactive and cannot be sold.',
-                    "INACTIVE_PRODUCT",
-                )
-
-            if qty > product.stock_quantity:
+        ordered_items = load_priced_lines(tx_db, payload, lock=True)
+        for item in ordered_items:
+            if item.quantity > item.product.stock_quantity:
                 raise ApiError(
                     409,
-                    f'Insufficient stock for "{product.name}". Requested {qty}, available {product.stock_quantity}.',
+                    f'Insufficient stock for "{item.product.name}". Requested {item.quantity}, available {item.product.stock_quantity}.',
                     "INSUFFICIENT_STOCK",
                 )
-
-            item_mode: Literal["EXCLUSIVE", "INCLUSIVE"] = (
-                product.tax_mode_override  # type: ignore[assignment]
-                if product.tax_mode_override in {"EXCLUSIVE", "INCLUSIVE"}
-                else store_mode
-            )
-            tax_inputs.append(
-                TaxLineInput(
-                    unit_selling_price=product.selling_price,
-                    unit_purchase_cost=product.purchase_price_exact or product.purchase_price,
-                    quantity=qty,
-                    discount_percent=discount_pct,
-                    tax_rate=product.tax_rate,
-                    tax_mode=item_mode,
-                )
-            )
-            ordered_products.append((product, qty))
-
-        try:
-            computed = compute_sale_totals(
-                tax_inputs,
-                is_gst_registered=bool(store.is_gst_registered),
-                discount_mode=payload.discount_mode,
-                extra_discount_value=payload.extra_discount_amount,
-                tax_supply_type=payload.tax_supply_type,
-            )
-        except ValueError as exc:
-            raise ApiError(400, str(exc), "EXCESSIVE_DISCOUNT") from exc
+        store_mode = "INCLUSIVE" if store.tax_pricing_mode == "INCLUSIVE" else "EXCLUSIVE"
+        computed, selected_prices, below_cost = pricing_service.compute_pricing(
+            tx_db, payload, ordered_items, customer, store, actor, financial_settings,
+        )
+        if payload.expected_total is not None and payload.expected_total != computed.total_amount:
+            raise ApiError(409, "The invoice total changed. Review the latest prices before checkout.", "PRICE_QUOTE_CHANGED")
 
         tenders = receivable_service.normalize_tenders(
             payload.payment_method, payload.cash_received, payload.payments, computed.total_amount,
@@ -227,7 +206,9 @@ def create_sale_checkout(
 
         sale_items: list[SaleItem] = []
         movement_records: list[tuple[Product, int, int, int]] = []
-        for idx, (product, qty) in enumerate(ordered_products):
+        for idx, item in enumerate(ordered_items):
+            product, qty = item.product, item.quantity
+            selected_price = selected_prices[idx]
             line = computed.lines[idx]
             prev_stock = product.stock_quantity
             new_stock = prev_stock - qty
@@ -245,7 +226,8 @@ def create_sale_checkout(
                     unit_purchase_cost=product.purchase_price,
                     unit_purchase_cost_exact=product.purchase_price_exact,
                     cost_total_snapshot=q2((product.purchase_price_exact or product.purchase_price) * qty),
-                    unit_selling_price=product.selling_price,
+                    unit_selling_price=selected_price.value,
+                    price_source_snapshot=selected_price.source,
                     discount_amount=line.item_discount,
                     extra_discount_allocated=line.extra_discount_allocated,
                     tax_rate_snapshot=line.effective_tax_rate,
@@ -279,6 +261,7 @@ def create_sale_checkout(
             payment_due_date=payload.payment_due_date if remaining > 0 else None,
             credit_override_reason=payload.credit_override_reason if approver else None,
             credit_approved_by_id=approver,
+            pricing_approval_reason=payload.pricing_approval_reason if below_cost or any(price.source == "OVERRIDE" for price in selected_prices) else None,
             bill_type=computed.bill_type,
             discount_mode=payload.discount_mode,
             extra_discount_input=q2(payload.extra_discount_amount),

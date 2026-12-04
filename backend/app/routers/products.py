@@ -13,7 +13,8 @@ from app.schemas.product import (
     ProductRead,
     ProductUpdateRequest,
 )
-from app.services import product_service
+from app.schemas.pricing import ProductPricing
+from app.services import pricing_service, product_service
 from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/products", tags=["Products"])
@@ -48,6 +49,21 @@ def generate_barcode(
 ) -> BarcodeGenerateResponse:
     code = product_service.generate_unique_internal_barcode(db, claims=claims)
     return BarcodeGenerateResponse(barcode=code, barcode_source="INTERNAL")
+
+
+@router.get("/{product_id}/pricing", response_model=ProductPricing)
+def get_pricing(
+    product_id: uuid.UUID, _actor: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> ProductPricing:
+    return pricing_service.get_pricing(db, product_id)
+
+
+@router.put("/{product_id}/pricing", response_model=ProductPricing)
+def update_pricing(
+    product_id: uuid.UUID, payload: ProductPricing,
+    claims: TokenClaims = Depends(require_admin_claims), db: Session = Depends(get_db),
+) -> ProductPricing:
+    return pricing_service.save_pricing(db, product_id, payload, claims=claims)
 
 
 @router.get("/barcode/{barcode}", response_model=ProductRead)

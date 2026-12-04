@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies.auth import get_current_claims, get_current_user
 from app.models.user import User
+from app.schemas.pricing import PricingPreview
 from app.schemas.sale import SaleCreateRequest, SaleListResponse, SaleRead
 from app.services import sale_service
 from app.utils.security import TokenClaims
@@ -26,6 +27,13 @@ def create_sale(
         claims=claims,
         header_idempotency_key=idempotency_key,
     )
+
+
+@router.post("/pricing-preview", response_model=PricingPreview)
+def pricing_preview(
+    payload: SaleCreateRequest, actor: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> PricingPreview:
+    return sale_service.preview_sale(db, payload, actor)
 
 
 @router.get("", response_model=SaleListResponse)

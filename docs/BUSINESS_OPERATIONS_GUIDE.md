@@ -12,6 +12,12 @@ A historical confirmed purchase with unknown payment status shows **Unreconciled
 
 Record the category, amount, business date, method, payee and supporting description. Administrators can add categories and enter reversals with a reason. Reversals are separate entries. Capital expenditure is shown separately from operating expenses and excluded from estimated operating profit.
 
+## Retail and wholesale prices
+
+Open **Inventory → Products → Pricing** to set MRP, a wholesale price and its minimum quantity, or quantity tiers. For a wholesale customer, the largest applicable tier threshold takes precedence over the wholesale price. The wholesale price applies when its quantity threshold is met. Other lines use retail pricing. POS checks advanced prices before checkout.
+
+Only an administrator can submit a manual unit price or approve selling below cost. Record a reason when making an exception. The final GST-inclusive charge is checked against the configured MRP. Employee discount limits are in Business settings. Issued invoices retain the applied unit price and price source.
+
 ## Reports
 
 Financial Reports shows journal-recorded revenue net of tax and merchandise credits, COGS, expenses and estimated operating profit for the selected dates. Customer receivables, supplier payables and inventory valuation are current ledger balances. Unreconciled historical purchases are listed separately. Use the transaction views to review historical invoices predating journal tracking.

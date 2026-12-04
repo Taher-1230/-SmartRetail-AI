@@ -56,7 +56,7 @@ def get_financial_settings(db: Session, *, lock: bool = False) -> FinancialSetti
         return FinancialSettings(
             id=1, default_credit_policy="DISABLED", warn_duplicate_phone=True,
             employee_credit_sales=False, employee_collections=False, cash_tracking_enabled=False,
-            employee_cash_register=False, employee_expenses=False,
+            employee_cash_register=False, employee_expenses=False, employee_discount_limit_percent=Decimal('50.00'),
         )
     insert_settings = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
     db.execute(insert_settings(FinancialSettings).values(id=1).on_conflict_do_nothing(index_elements=["id"]))

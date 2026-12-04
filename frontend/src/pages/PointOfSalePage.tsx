@@ -36,6 +36,7 @@ import { useToast } from '@/hooks/useToast'
 import { ApiClientError } from '@/services/apiClient'
 import type { Customer } from '@/services/businessService'
 import { productService } from '@/services/productService'
+import { pricingService, type PricingPreview } from '@/services/pricingService'
 import { storageService } from '@/services/storageService'
 import type {
   CartItem,
@@ -97,6 +98,10 @@ export function PointOfSalePage() {
   const [tenderAmounts, setTenderAmounts] = useState<Partial<Record<PaymentMethod, string>>>({})
   const [paymentDueDate, setPaymentDueDate] = useState('')
   const [approvalReason, setApprovalReason] = useState('')
+  const [pricingOpen, setPricingOpen] = useState(false)
+  const [priceReason, setPriceReason] = useState('')
+  const [overrides, setOverrides] = useState<Record<string, string>>({})
+  const [priceResult, setPriceResult] = useState<{ request: string; result?: PricingPreview; error?: string } | null>(null)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI')
   const [cashReceivedInput, setCashReceivedInput] = useState('')
   const [isDemoTransaction, setIsDemoTransaction] = useState(false)
@@ -261,17 +266,54 @@ export function PointOfSalePage() {
     )
   }
 
-  const totals = useMemo(
+  const needsPreview = cart.length > 0 && (customer?.customerType === 'WHOLESALE' || pricingOpen)
+  const previewRequest = needsPreview ? JSON.stringify({
+    customerId: customer?.id, discountMode, extraDiscountAmount: Number(extraDiscount) || 0, taxSupplyType,
+    pricingApprovalReason: priceReason.trim() || undefined,
+    items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity,
+      discountPercent: item.discountPercent, unitPriceOverride: pricingOpen ? overrides[item.product.id] || undefined : undefined })),
+  }) : ''
+
+  useEffect(() => {
+    if (!previewRequest) return
+    const request = new AbortController()
+    const timer = window.setTimeout(() => {
+      void pricingService.preview(JSON.parse(previewRequest), request.signal).then(
+        (result) => { if (!request.signal.aborted) setPriceResult({ request: previewRequest, result }) },
+        (cause: unknown) => {
+          if (!request.signal.aborted) setPriceResult({ request: previewRequest, error: cause instanceof Error ? cause.message : 'Unable to verify the prices.' })
+        },
+      )
+    }, 150)
+    return () => { request.abort(); window.clearTimeout(timer) }
+  }, [previewRequest])
+
+  const serverPrice = priceResult?.request === previewRequest ? priceResult.result : undefined
+  const priceError = needsPreview && !serverPrice ? (priceResult?.request === previewRequest ? priceResult.error ?? '' : 'Checking current prices…') : ''
+  const missingCostApproval = serverPrice?.belowCost && (!isAdmin || !priceReason.trim()) ? 'A below-cost line requires an administrator’s approval reason.' : ''
+  const displayedCart = useMemo(() => serverPrice ? cart.map((item) => {
+    const line = serverPrice.lines.find((candidate) => candidate.productId === item.product.id)
+    return line ? { ...item, product: { ...item.product, sellingPrice: Number(line.unitPrice) } } : item
+  }) : cart, [cart, serverPrice])
+
+  const localTotals = useMemo(
     () =>
       computePosPreviewTotals(
-        cart,
+        displayedCart,
         settings,
         discountMode,
         extraDiscount,
         taxSupplyType,
       ),
-    [cart, settings, discountMode, extraDiscount, taxSupplyType],
+    [displayedCart, settings, discountMode, extraDiscount, taxSupplyType],
   )
+
+  const totals = serverPrice ? {
+    ...localTotals, subtotal: Number(serverPrice.subtotal), discountTotal: Number(serverPrice.discountTotal),
+    taxAmount: Number(serverPrice.taxAmount), taxableAmount: Number(serverPrice.taxableAmount),
+    cgstAmount: Number(serverPrice.cgstAmount), sgstAmount: Number(serverPrice.sgstAmount), igstAmount: Number(serverPrice.igstAmount),
+    grandTotal: Number(serverPrice.totalAmount), discountError: '',
+  } : localTotals
 
   const cashTendered = useMemo(() => {
     if (splitPayment || paymentMethod !== 'Cash' || cashReceivedInput.trim() === '') return null
@@ -316,7 +358,7 @@ export function PointOfSalePage() {
         e.preventDefault()
         discountInputRef.current?.focus()
       } else if (e.key === 'F9') {
-        if (cart.length > 0 && !hasStockConflict && !totals.discountError && !cashShortfall && !splitError && !isCheckingOut) {
+        if (cart.length > 0 && !hasStockConflict && !totals.discountError && !cashShortfall && !splitError && !priceError && !missingCostApproval && !isCheckingOut) {
           e.preventDefault()
           setCheckoutConfirmOpen(true)
         }
@@ -327,12 +369,12 @@ export function PointOfSalePage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cart.length, hasStockConflict, totals.discountError, cashShortfall, splitError, isCheckingOut])
+  }, [cart.length, hasStockConflict, totals.discountError, cashShortfall, splitError, priceError, missingCostApproval, isCheckingOut])
 
   const executeCheckout = async () => {
     if (isCheckingOut) return
-    if (totals.discountError || splitError) {
-      setCheckoutError(totals.discountError || splitError)
+    if (totals.discountError || splitError || priceError || missingCostApproval) {
+      setCheckoutError(totals.discountError || splitError || priceError || missingCostApproval)
       setCheckoutConfirmOpen(false)
       return
     }
@@ -357,6 +399,9 @@ export function PointOfSalePage() {
       payments: splitPayment ? splitTenders : undefined,
       paymentDueDate: splitPayment ? paymentDueDate || undefined : undefined,
       creditOverrideReason: splitPayment ? approvalReason || undefined : undefined,
+      pricingApprovalReason: priceReason || undefined,
+      expectedTotal: serverPrice?.totalAmount,
+      priceOverrides: pricingOpen ? overrides : undefined,
       customerName: customerName.trim() || 'Walk-in Customer',
       customerPhone: customerPhone.trim() || undefined,
       idempotencyKey: idempotencyKeyRef.current,
@@ -383,6 +428,9 @@ export function PointOfSalePage() {
     setTenderAmounts({})
     setPaymentDueDate('')
     setApprovalReason('')
+    setPricingOpen(false)
+    setPriceReason('')
+    setOverrides({})
     setCashReceivedInput('')
     setIsDemoTransaction(false)
     resetIdempotencyKey()
@@ -585,7 +633,7 @@ export function PointOfSalePage() {
                 </div>
               ) : (
                 <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
-                  {cart.map((item) => {
+                  {displayedCart.map((item) => {
                     const liveProd = products.find((p) => p.id === item.product.id)
                     const maxStock = liveProd?.stockQuantity ?? item.product.stockQuantity
                     const gross = item.product.sellingPrice * item.quantity
@@ -775,6 +823,21 @@ export function PointOfSalePage() {
                   }}>Clear customer</Button>}
                 </div>
 
+                {isAdmin && <Button type="button" size="sm" variant="outline" onClick={() => {
+                  resetIdempotencyKey()
+                  setPricingOpen((value) => !value)
+                }}>{pricingOpen ? 'Use catalogue pricing' : 'Price overrides and approvals'}</Button>}
+                {pricingOpen && isAdmin && <div className="grid gap-2 rounded border p-3 sm:grid-cols-2">
+                  {cart.map((item) => <Label key={item.product.id} className="block">{item.product.name} unit price (₹)
+                    <Input type="number" min="0.01" step="0.01" value={overrides[item.product.id] ?? ''} onChange={(event) => {
+                      resetIdempotencyKey()
+                      setOverrides({ ...overrides, [item.product.id]: event.target.value })
+                    }} />
+                  </Label>)}
+                  <Label className="block sm:col-span-2">Price approval reason<Input maxLength={500} value={priceReason} onChange={(event) => { resetIdempotencyKey(); setPriceReason(event.target.value) }} /></Label>
+                </div>}
+                {serverPrice && <p className="text-xs text-slate-600">{serverPrice.lines.filter((line) => line.source !== 'RETAIL').length} lines with special pricing</p>}
+                {(priceError || missingCostApproval) && <p role="status" className="text-sm text-amber-900">{priceError || missingCostApproval}</p>}
                 <div className="space-y-1.5">
                   <Label>Recorded Payment Mode</Label>
                   <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
@@ -917,7 +980,7 @@ export function PointOfSalePage() {
                   hasStockConflict ||
                   Boolean(totals.discountError) ||
                   cashShortfall ||
-                  Boolean(splitError) ||
+                  Boolean(splitError || priceError || missingCostApproval) ||
                   isCheckingOut
                 }
                 onClick={() => setCheckoutConfirmOpen(true)}

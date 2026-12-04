@@ -44,6 +44,7 @@ export interface CreditSettings {
   employeeCollections: boolean
   employeeCashRegister: boolean
   employeeExpenses: boolean
+  employeeDiscountLimitPercent: string
   cashTrackingEnabled: boolean
 }
 

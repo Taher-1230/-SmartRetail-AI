@@ -36,6 +36,10 @@ Revision `0009_day6_cash_expenses` adds operating and capital expense records, e
 
 The mandatory scenario passed on file-backed SQLite and a fresh isolated PostgreSQL 17 database. Both returned revenue INR 4,500, COGS INR 3,000, gross profit INR 1,500, operating expenses INR 300, estimated operating profit INR 1,200, customer receivables INR 1,000, supplier payables INR 10,000, 17 units, inventory valuation INR 17,000, and expected physical cash INR 6,200. Journal debits and credits matched. The SQLite backup test restored the closed register, expense, invoice and purchase, and all four payment allocations. The full backend suite passed 75 tests, including both PostgreSQL parity runs. Frontend lint and build passed with 21 tests.
 
-Next step is Milestone 5. Implement server-priced wholesale thresholds and tiers, MRP, authorizations and immutable pricing snapshots.
+## Milestone 5 checkpoint
+
+Revision `0010_day6_pricing` adds MRP, wholesale prices and thresholds, quantity tiers, employee discount limits, and immutable sale pricing sources and approvals. Products has an administrator pricing editor. POS requests a pricing preview for wholesale customers and administrator overrides and rejects changed totals at checkout. Pricing tests cover precedence, MRP, authorizations and price snapshots. The full backend suite passed 77 tests with PostgreSQL and restored SQLite coverage. Frontend lint, build and all 21 tests passed.
+
+Next step is Milestone 6. Add quotations, orders, reservations and customer advances that are applied once on invoice conversion.
 
 The journal uses paired debit and credit postings with a shared exact amount. Posted references and histories are immutable. Physical cash is a separate reporting dimension. Legacy reconciliation records verified amounts with audit evidence and creates no historical tender.

@@ -45,6 +45,7 @@ class FinancialSettings(Base):
     cash_tracking_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     employee_cash_register: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     employee_expenses: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    employee_discount_limit_percent: Mapped[Decimal] = mapped_column(ExactMoney(), default=Decimal('50.00'), nullable=False)
     updated_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
 

@@ -6,13 +6,14 @@ from typing import Literal
 from pydantic import Field, field_validator
 
 from app.schemas.common import CamelModel, Money
-from app.schemas.finance import PaymentRead, RequiredNote, SaleSettlement, SaleTenderLabel, TenderInput, TenderMethod
+from app.schemas.finance import Amount, PaymentRead, PositiveAmount, RequiredNote, SaleSettlement, SaleTenderLabel, TenderInput, TenderMethod
 
 
 class SaleItemInput(CamelModel):
     product_id: uuid.UUID
     quantity: int = Field(gt=0)
     discount_percent: Decimal = Field(default=Decimal("0"), ge=0, le=50)
+    unit_price_override: PositiveAmount | None = None
 
 
 class SaleCreateRequest(CamelModel):
@@ -23,6 +24,8 @@ class SaleCreateRequest(CamelModel):
     payments: list[TenderInput] | None = Field(default=None, max_length=4)
     payment_due_date: date | None = None
     credit_override_reason: RequiredNote | None = None
+    pricing_approval_reason: RequiredNote | None = None
+    expected_total: Amount | None = None
     discount_mode: Literal["AMOUNT", "PERCENT"] = "AMOUNT"
     extra_discount_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=12, decimal_places=2)
     tax_supply_type: Literal["INTRA_STATE", "INTER_STATE"] = "INTRA_STATE"
@@ -57,6 +60,7 @@ class SaleItemRead(CamelModel):
     quantity: int
     unit_cost: Money | None = None
     unit_price: Money
+    price_source_snapshot: str | None = None
     discount_amount: Money
     extra_discount_allocated: Money = Decimal("0.00")
     tax_rate: Decimal | None = None

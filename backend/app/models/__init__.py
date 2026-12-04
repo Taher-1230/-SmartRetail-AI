@@ -5,6 +5,7 @@ from app.models.finance import (
     LegacyReconciliation, Payment, PaymentAllocation,
 )
 from app.models.operations import CashSession, Expense, ExpenseCategory
+from app.models.pricing import ProductPriceTier
 from app.models.product import Product
 from app.models.purchase import Purchase, PurchaseItem
 from app.models.sale import Sale, SaleItem
@@ -29,6 +30,7 @@ __all__ = [
     "PaymentAllocation",
     "Category",
     "Product",
+    "ProductPriceTier",
     "Sale",
     "SaleItem",
     "StockMovement",

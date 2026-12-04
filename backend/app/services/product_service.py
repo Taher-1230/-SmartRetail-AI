@@ -260,6 +260,8 @@ def update_product(
 
         next_purchase = updates.get("purchase_price", product.purchase_price)
         next_selling = updates.get("selling_price", product.selling_price)
+        if product.mrp is not None and next_selling > product.mrp:
+            raise ApiError(422, "Retail selling price cannot exceed the configured MRP.", "MRP_LIMIT")
         if next_selling < next_purchase:
             raise ApiError(
                 422,
