@@ -492,6 +492,7 @@ export interface Purchase {
   supplierInvoiceNumber: string
   purchaseDate: string
   status: 'DRAFT' | 'CONFIRMED'
+  settlement?: PurchaseSettlement
   subtotal: number
   taxAmount: number
   totalAmount: number
@@ -503,12 +504,22 @@ export interface Purchase {
   items: PurchaseItem[]
 }
 
+export interface PurchaseSettlement {
+  status: 'DRAFT' | 'UNKNOWN' | 'PAID' | 'PARTIAL' | 'UNPAID'
+  outstanding: string | null
+  paid: string | null
+  dueDate: string | null
+  historicalStatus: string | null
+}
+
 export interface PurchaseCreateInput {
   supplierId: string
   supplierInvoiceNumber?: string
   purchaseDate: string
   notes?: string
   confirmImmediately?: boolean
+  paymentDueDate?: string
+  payments?: TenderInput[]
   items: Array<{
     productId: string
     quantityReceived: number

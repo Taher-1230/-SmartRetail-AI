@@ -6,8 +6,8 @@ export const purchaseService = {
     return apiClient.get<Purchase[]>('/api/purchases')
   },
 
-  async createPurchase(input: PurchaseCreateInput): Promise<Purchase> {
-    return apiClient.post<Purchase>('/api/purchases', input)
+  async createPurchase(input: PurchaseCreateInput, key?: string): Promise<Purchase> {
+    return apiClient.post<Purchase>('/api/purchases', input, key ? { 'Idempotency-Key': key } : undefined)
   },
 
   async confirmPurchase(id: string): Promise<Purchase> {

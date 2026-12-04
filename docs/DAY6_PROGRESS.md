@@ -24,6 +24,12 @@ Revision `0007_day6_receivables` adds payment due dates, approved credit excepti
 
 Backend verification passed 70 tests, including the live PostgreSQL parity run. The 10 targeted foundation and receivables tests passed again after adding invoice tender details. Frontend lint and build passed with 21 tests. Desktop lint and build passed with 16 tests, including the existing print validation suite. Tests cover duplicate retries, competing credit and collection requests, payment failure rollback, and four-decimal WAC posting and return rounding.
 
-Next step is Milestone 3. Post supplier purchases and subsequent settlements under the same financial lock. Keep the verified legacy amounts and unknown payment statuses visible in supplier statements.
+## Milestone 3 checkpoint
+
+Revision `0008_day6_payables` adds supplier due dates and a marker for purchase finance recorded after upgrade. Confirmed purchases post inventory and payable entries. Initial and later supplier payments use the same allocations and journal. The supplier account screen shows historical unknowns, verified outstanding and overdue amounts, payment history, statement exports and PDF vouchers.
+
+The purchase tests exercise failed initial payments, competing payment allocations, retry safety, and payments on verified historical balances. The full backend suite passed 72 tests with live PostgreSQL parity, and frontend lint, build and all 21 tests passed.
+
+Next step is Milestone 4. Add expenses, cash register sessions, financial reporting, and the mandatory full financial acceptance scenario on both database engines.
 
 The journal uses paired debit and credit postings with a shared exact amount. Posted references and histories are immutable. Physical cash is a separate reporting dimension. Legacy reconciliation records verified amounts with audit evidence and creates no historical tender.

@@ -5,7 +5,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, Uuid
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 from app.utils.business_time import utc_now
@@ -172,6 +172,8 @@ class Payment(Base):
     journal_entry_id: Mapped[UUID] = mapped_column(ForeignKey("journal_entries.id", ondelete="RESTRICT"), unique=True, nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     note: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+
+    allocations = relationship("PaymentAllocation", lazy="selectin")
 
 
 class PaymentAllocation(Base):

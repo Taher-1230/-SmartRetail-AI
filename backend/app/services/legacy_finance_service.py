@@ -42,7 +42,7 @@ def _historical_purchase(db: Session, purchase_id: UUID) -> Purchase:
     posted = db.scalar(select(JournalEntry.id).where(
         JournalEntry.source_type == "PURCHASE", JournalEntry.source_id == purchase.id,
     ).limit(1))
-    if purchase.status != "CONFIRMED" or posted is not None:
+    if purchase.status != "CONFIRMED" or purchase.finance_recorded or posted is not None:
         raise ApiError(409, "Only confirmed historical purchases can be reconciled.", "NOT_LEGACY_PURCHASE")
     return purchase
 

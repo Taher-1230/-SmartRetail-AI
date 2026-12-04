@@ -17,21 +17,23 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.database import run_in_write_transaction
-from app.dependencies.auth import revalidate_actor
+from app.models.finance import FinancialSettings, Payment
 from app.models.product import Product
 from app.models.purchase import Purchase, PurchaseItem
 from app.models.stock_movement import StockMovement
 from app.models.supplier import Supplier
 from app.models.user import User
-from app.schemas.purchase import PurchaseCreateRequest, PurchaseItemRead, PurchaseRead
-from app.services import counter_service
+from app.schemas.finance import PaymentRead, TenderInput
+from app.schemas.purchase import PurchaseConfirmRequest, PurchaseCreateRequest, PurchaseItemRead, PurchaseRead, SupplierStatement
+from app.services import counter_service, payable_service
+from app.services.journal_service import run_financial_write
+from app.utils.business_time import BUSINESS_ZONE, business_date
 from app.utils.errors import ApiError
 from app.utils.money import q2, q4
 from app.utils.security import TokenClaims
 
 
-def to_purchase_read(purchase: Purchase) -> PurchaseRead:
+def to_purchase_read(db: Session, purchase: Purchase) -> PurchaseRead:
     return PurchaseRead(
         id=purchase.id,
         purchase_ref=purchase.purchase_ref,
@@ -40,6 +42,7 @@ def to_purchase_read(purchase: Purchase) -> PurchaseRead:
         supplier_invoice_number=purchase.supplier_invoice_number,
         purchase_date=purchase.purchase_date,
         status=purchase.status,  # type: ignore[arg-type]
+        settlement=payable_service.purchase_settlement(db, purchase),
         subtotal=purchase.subtotal,
         tax_amount=purchase.tax_amount,
         total_amount=purchase.total_amount,
@@ -79,10 +82,12 @@ def list_purchases(db: Session, *, supplier_id: uuid.UUID | None = None) -> list
     if supplier_id is not None:
         stmt = stmt.where(Purchase.supplier_id == supplier_id)
     rows = db.scalars(stmt).unique().all()
-    return [to_purchase_read(p) for p in rows]
+    return [to_purchase_read(db, p) for p in rows]
 
 
-def _apply_confirmation_locked(db: Session, purchase: Purchase, admin: User) -> None:
+def _apply_confirmation_locked(
+    db: Session, purchase: Purchase, admin: User, tenders: list[TenderInput],
+) -> None:
     """Atomically confirm a DRAFT purchase: lock products in UUID order, increase stock, compute WAC."""
     if purchase.status == "CONFIRMED":
         raise ApiError(
@@ -118,6 +123,7 @@ def _apply_confirmation_locked(db: Session, purchase: Purchase, admin: User) -> 
     prod_map = {p.id: p for p in locked_products}
 
     now = datetime.now(timezone.utc)
+    inventory_delta = Decimal("0.00")
     for pid in sorted_pids:
         prod = prod_map.get(pid)
         if prod is None:
@@ -151,6 +157,7 @@ def _apply_confirmation_locked(db: Session, purchase: Purchase, admin: User) -> 
         prod.purchase_price_exact = new_wac_exact
         prod.purchase_price = new_wac
         prod.stock_quantity = old_qty + qty_received
+        inventory_delta += new_wac_exact * prod.stock_quantity - old_cost_exact * old_qty
 
         db.add(
             StockMovement(
@@ -161,10 +168,10 @@ def _apply_confirmation_locked(db: Session, purchase: Purchase, admin: User) -> 
                 previous_quantity=old_qty,
                 quantity_change=qty_received,
                 new_quantity=prod.stock_quantity,
-                unit_cost_snapshot=q2(unit_cost_exact),
+                unit_cost_snapshot=q4(unit_cost_exact),
                 reason=f"Purchase {purchase.purchase_ref}"
                 + (f" ({purchase.supplier_invoice_number})" if purchase.supplier_invoice_number else ""),
-                is_demo=False,
+                is_demo=admin.is_demo,
                 created_at=now,
             )
         )
@@ -172,6 +179,8 @@ def _apply_confirmation_locked(db: Session, purchase: Purchase, admin: User) -> 
     purchase.status = "CONFIRMED"
     purchase.confirmed_by_id = admin.id
     purchase.confirmed_at = now
+    purchase.finance_recorded = True
+    payable_service.post_purchase(db, purchase, admin, tenders, inventory_delta)
 
 
 def create_purchase(
@@ -180,9 +189,13 @@ def create_purchase(
     admin: User | None = None,
     *,
     claims: TokenClaims | None = None,
+    request_key: str | None = None,
 ) -> PurchaseRead:
-    def _op(tx_db: Session) -> uuid.UUID:
-        actor = revalidate_actor(tx_db, claims=claims, actor=admin, require_admin=True)
+    def _op(tx_db: Session, actor: User, _settings: FinancialSettings) -> uuid.UUID:
+        if payload.payment_due_date and payload.payment_due_date < payload.purchase_date:
+            raise ApiError(422, "The due date cannot precede the purchase date.", "INVALID_DUE_DATE")
+        if payload.payments and not payload.confirm_immediately:
+            raise ApiError(422, "Confirm receipt when recording initial payments.", "PURCHASE_DRAFT_PAYMENT")
 
         supplier = tx_db.get(Supplier, payload.supplier_id)
         if supplier is None or not supplier.is_active:
@@ -215,7 +228,7 @@ def create_purchase(
             prefix="PUR",
             model_cls=Purchase,
             column_attr=Purchase.purchase_ref,
-            now=now,
+            now=now.astimezone(BUSINESS_ZONE),
         )
 
         subtotal = Decimal("0.00")
@@ -244,6 +257,7 @@ def create_purchase(
             supplier_id=supplier.id,
             supplier_invoice_number=payload.supplier_invoice_number,
             purchase_date=payload.purchase_date,
+            payment_due_date=payload.payment_due_date,
             status="DRAFT",
             subtotal=subtotal,
             tax_amount=tax_total,
@@ -256,12 +270,14 @@ def create_purchase(
         tx_db.flush()
 
         if payload.confirm_immediately:
-            _apply_confirmation_locked(tx_db, purchase, actor)
+            _apply_confirmation_locked(tx_db, purchase, actor, payload.payments)
 
         return purchase.id
 
     try:
-        purchase_id = run_in_write_transaction(db, _op)
+        purchase_id = run_financial_write(
+            db, "PURCHASE_CREATE", request_key, payload, _op, claims=claims, actor=admin, require_admin=True,
+        )
     except IntegrityError as exc:
         raise ApiError(
             409,
@@ -278,9 +294,12 @@ def confirm_purchase(
     admin: User | None = None,
     *,
     claims: TokenClaims | None = None,
+    payload: PurchaseConfirmRequest | None = None,
+    request_key: str | None = None,
 ) -> PurchaseRead:
-    def _op(tx_db: Session) -> None:
-        actor = revalidate_actor(tx_db, claims=claims, actor=admin, require_admin=True)
+    terms = (payload or PurchaseConfirmRequest()).model_copy(update={"purchase_id": purchase_id})
+
+    def _op(tx_db: Session, actor: User, _settings: FinancialSettings) -> uuid.UUID:
         stmt = (
             select(Purchase)
             .options(joinedload(Purchase.items))
@@ -293,10 +312,17 @@ def confirm_purchase(
         if purchase is None:
             raise ApiError(404, "Purchase order not found.", "PURCHASE_NOT_FOUND")
 
-        _apply_confirmation_locked(tx_db, purchase, actor)
+        if terms.payment_due_date is not None:
+            if terms.payment_due_date < purchase.purchase_date:
+                raise ApiError(422, "The due date cannot precede the purchase date.", "INVALID_DUE_DATE")
+            purchase.payment_due_date = terms.payment_due_date
+        _apply_confirmation_locked(tx_db, purchase, actor, terms.payments)
+        return purchase.id
 
-    run_in_write_transaction(db, _op)
-    return get_purchase_or_404(db, purchase_id)
+    saved = run_financial_write(
+        db, "PURCHASE_CONFIRM", request_key, terms, _op, claims=claims, actor=admin, require_admin=True,
+    )
+    return get_purchase_or_404(db, saved)
 
 
 def get_purchase_or_404(db: Session, purchase_id: uuid.UUID) -> PurchaseRead:
@@ -313,4 +339,24 @@ def get_purchase_or_404(db: Session, purchase_id: uuid.UUID) -> PurchaseRead:
     row = db.scalar(stmt)
     if row is None:
         raise ApiError(404, "Purchase order not found.", "PURCHASE_NOT_FOUND")
-    return to_purchase_read(row)
+    return to_purchase_read(db, row)
+
+
+def supplier_statement(db: Session, supplier_id: uuid.UUID) -> SupplierStatement:
+    supplier = db.get(Supplier, supplier_id)
+    if supplier is None:
+        raise ApiError(404, "Supplier not found.", "SUPPLIER_NOT_FOUND")
+    purchases = list_purchases(db, supplier_id=supplier_id)
+    payments = db.scalars(select(Payment).where(Payment.supplier_id == supplier_id).order_by(
+        Payment.recorded_at.desc(), Payment.reference,
+    )).all()
+    today = business_date()
+    zero = Decimal("0.00")
+    return SupplierStatement(
+        supplier_id=supplier_id, supplier_name=supplier.name,
+        outstanding=sum((p.settlement.outstanding or zero for p in purchases), zero),
+        overdue=sum((p.settlement.outstanding or zero for p in purchases
+                     if p.settlement.due_date and p.settlement.due_date < today), zero),
+        unreconciled=sum(p.settlement.status == "UNKNOWN" for p in purchases),
+        purchases=purchases, payments=[PaymentRead.model_validate(payment) for payment in payments],
+    )

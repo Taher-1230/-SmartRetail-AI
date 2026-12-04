@@ -16,6 +16,12 @@ A sale debits receivables for the invoice total and credits revenue and collecte
 
 Checkout calculates COGS from four-decimal item cost snapshots and posts each line rounded to paise. Partial returns apportion the original rounded line COGS cumulatively. This preserves the exact full reversal across multiple resellable returns. The inventory continues to retain four-decimal WAC. A damaged return preserves the original COGS.
 
+## Purchases and settlements
+
+Confirming a purchase debits inventory for acquisition cost excluding separately recorded purchase tax and credits supplier payables for the invoice total. The stock quantity, four-decimal weighted average cost, purchase, and initial payments commit together. A rounded valuation difference is posted against the cost rounding account.
+
+Later supplier payments debit the payable account and credit the tender recorded by the administrator. Allocation rows show which supplier bills the payment settles. Supplier statements report verified outstanding amounts and identify historical bills awaiting reconciliation. Payment vouchers list the allocated purchases.
+
 ## Historical balances
 
 The v0.2.2 migration preserves invoices, stock, costs, store identity, and administrator accounts. It adds empty journal and payment tables and the default disabled credit policy. Historical purchases have an unknown settlement status until verified. A recorded opening balance uses the opening balance account to establish a verified receivable or payable without recording a tender. Reconciliation preserves the source reference, reason, effective date, administrator, and revision chain.

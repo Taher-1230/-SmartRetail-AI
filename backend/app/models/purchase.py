@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Uuid
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, String, Uuid, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -16,6 +16,7 @@ def utcnow() -> datetime:
 class Purchase(Base):
     __tablename__ = "purchases"
     __table_args__ = (
+        Index("ix_purchases_due_supplier", "payment_due_date", "supplier_id"),
         CheckConstraint("status IN ('DRAFT', 'CONFIRMED')", name="ck_purchases_status"),
         CheckConstraint("subtotal >= 0", name="ck_purchases_subtotal_non_negative"),
         CheckConstraint("tax_amount >= 0", name="ck_purchases_tax_non_negative"),
@@ -32,6 +33,8 @@ class Purchase(Base):
     )
     supplier_invoice_number: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     purchase_date: Mapped[date] = mapped_column(Date, nullable=False)
+    finance_recorded: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    payment_due_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT", index=True)
     subtotal: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     tax_amount: Mapped[Decimal] = mapped_column(

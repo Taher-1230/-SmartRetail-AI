@@ -12,7 +12,9 @@ from app.schemas.finance import (
     CollectionInput, CustomerCreate, CustomerRead, CustomerStatement, CustomerUpdate, FinancialSettingsWrite, PaymentRead, RefundInput,
     LegacyReconciliationRead, LegacyReconciliationWrite,
 )
-from app.services import customer_service, customer_statement_service, journal_service, legacy_finance_service, receivable_service
+from app.schemas.purchase import SupplierPaymentRequest, SupplierStatement
+from app.services import customer_service, customer_statement_service, journal_service, legacy_finance_service
+from app.services import payable_service, purchase_service, receivable_service
 from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api", tags=["Business"])
@@ -115,3 +117,18 @@ def record_refund(
     claims: TokenClaims = Depends(require_admin_claims), db: Session = Depends(get_db),
 ) -> PaymentRead:
     return receivable_service.record_refund(db, return_id, payload, request_key, claims=claims)
+
+
+@router.get("/suppliers/{supplier_id}/statement", response_model=SupplierStatement)
+def supplier_statement(
+    supplier_id: UUID, _actor: User = Depends(require_admin), db: Session = Depends(get_db),
+) -> SupplierStatement:
+    return purchase_service.supplier_statement(db, supplier_id)
+
+
+@router.post("/suppliers/{supplier_id}/payments", response_model=PaymentRead, status_code=201)
+def record_supplier_payment(
+    supplier_id: UUID, payload: SupplierPaymentRequest, request_key: RequestKey,
+    claims: TokenClaims = Depends(require_admin_claims), db: Session = Depends(get_db),
+) -> PaymentRead:
+    return payable_service.record_supplier_payment(db, supplier_id, payload, request_key, claims=claims)

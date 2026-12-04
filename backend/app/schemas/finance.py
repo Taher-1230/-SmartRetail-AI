@@ -158,6 +158,14 @@ class SaleSettlement(CamelModel):
     due_date: date | None = None
 
 
+class PaymentAllocationRead(CamelModel):
+    amount: Decimal
+    sale_id: UUID | None
+    purchase_id: UUID | None
+    return_id: UUID | None
+    reconciliation_id: UUID | None
+
+
 class PaymentRead(CamelModel):
     id: UUID
     reference: str
@@ -165,6 +173,7 @@ class PaymentRead(CamelModel):
     amount: Decimal
     method: TenderMethod
     purpose: str
+    allocations: list[PaymentAllocationRead] = Field(default_factory=list)
     customer_id: UUID | None
     supplier_id: UUID | None
     recorded_at: datetime

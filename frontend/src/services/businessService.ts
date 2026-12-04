@@ -1,5 +1,5 @@
 import { apiClient } from '@/services/apiClient'
-import type { PaymentMethod, SaleSettlement, TenderInput } from '@/types'
+import type { PaymentMethod, Purchase, PurchaseSettlement, SaleSettlement, TenderInput } from '@/types'
 
 export const creditPolicies = {
   DISABLED: 'Credit disabled',
@@ -62,6 +62,20 @@ export type Reconciliation = ReconciliationInput & {
   supersedesId: string | null
 }
 
+export interface SupplierStatement {
+  supplierId: string
+  supplierName: string
+  outstanding: string
+  overdue: string
+  unreconciled: number
+  purchases: Purchase[]
+  payments: RecordedPayment[]
+}
+
+export const purchaseSettlementLabels: Record<PurchaseSettlement['status'], string> = {
+  DRAFT: 'Draft', UNKNOWN: 'Unreconciled', PAID: 'Paid', PARTIAL: 'Partially paid', UNPAID: 'Unpaid',
+}
+
 export interface RecordedPayment {
   id: string
   reference: string
@@ -71,6 +85,7 @@ export interface RecordedPayment {
   amount: string
   recordedAt: string
   note: string
+  allocations?: Array<{ purchaseId: string | null; amount: string }>
 }
 
 export type CollectionTarget = { saleId: string } | { reconciliationId: string }
@@ -109,6 +124,13 @@ export const businessService = {
   },
   recordRefund(returnId: string, tender: TenderInput, note: string, key: string) {
     return apiClient.post<RecordedPayment>('/api/returns/' + returnId + '/refunds', { tender, note }, { 'Idempotency-Key': key })
+  },
+  supplierStatement(supplierId: string, signal?: AbortSignal) {
+    return apiClient.get<SupplierStatement>('/api/suppliers/' + supplierId + '/statement', signal)
+  },
+  recordSupplierPayment(supplierId: string, purchaseId: string, tender: TenderInput, note: string, key: string) {
+    return apiClient.post<RecordedPayment>('/api/suppliers/' + supplierId + '/payments',
+      { tender, allocations: [{ purchaseId, amount: tender.amount }], note }, { 'Idempotency-Key': key })
   },
   creditSettings() {
     return apiClient.get<CreditSettings>('/api/finance/settings')

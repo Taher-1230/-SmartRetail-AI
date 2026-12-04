@@ -15,6 +15,7 @@ import { PointOfSalePage } from '@/pages/PointOfSalePage'
 import { ProductsPage } from '@/pages/ProductsPage'
 import { PurchasesPage } from '@/pages/PurchasesPage'
 import { SettingsPage } from '@/pages/SettingsPage'
+import { SupplierAccountPage } from '@/pages/SupplierAccountPage'
 import { SuppliersPage } from '@/pages/SuppliersPage'
 import { TransactionsPage } from '@/pages/TransactionsPage'
 import { UdhaarPage } from '@/pages/UdhaarPage'
@@ -59,6 +60,7 @@ export function App() {
                 <Route path="/products" element={<ProductsPage />} />
                 <Route path="/inventory" element={<InventoryPage />} />
                 <Route path="/suppliers" element={<SuppliersPage />} />
+                <Route path="/suppliers/:supplierId/account" element={<SupplierAccountPage />} />
                 <Route path="/customers" element={<CustomersPage />} />
                 <Route path="/udhaar" element={<UdhaarPage />} />
                 <Route path="/purchases" element={<PurchasesPage />} />

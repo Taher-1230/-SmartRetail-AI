@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { CheckCircle2, ClipboardList, Download, Loader2, Plus, Trash2 } from 'lucide-react'
 import { ReconciliationDialog } from '@/components/business/ReconciliationDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -37,8 +38,9 @@ import { ApiClientError } from '@/services/apiClient'
 import { importExportService } from '@/services/importExportService'
 import { purchaseService } from '@/services/purchaseService'
 import { supplierService } from '@/services/supplierService'
-import type { Purchase, Supplier } from '@/types'
-import { formatIndianDate, formatINR } from '@/utils/formatters'
+import { purchaseSettlementLabels, tenderNames } from '@/services/businessService'
+import type { PaymentMethod, Purchase, Supplier } from '@/types'
+import { businessToday, formatIndianDate, formatINR } from '@/utils/formatters'
 
 interface LineDraft {
   productId: string
@@ -61,8 +63,12 @@ export function PurchasesPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [supplierId, setSupplierId] = useState('')
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState('')
-  const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [purchaseDate, setPurchaseDate] = useState(businessToday)
   const [notes, setNotes] = useState('')
+  const [paymentDue, setPaymentDue] = useState('')
+  const [initialAmount, setInitialAmount] = useState('')
+  const [initialMethod, setInitialMethod] = useState<PaymentMethod>('BankTransfer')
+  const retry = useRef<{ body: string; key: string } | null>(null)
   const [confirmNow, setConfirmNow] = useState(true)
   const [lines, setLines] = useState<LineDraft[]>([])
   const [saving, setSaving] = useState(false)
@@ -91,7 +97,10 @@ export function PurchasesPage() {
   const openCreate = () => {
     setSupplierId(suppliers[0]?.id ?? '')
     setSupplierInvoiceNumber('')
-    setPurchaseDate(new Date().toISOString().slice(0, 10))
+    setPurchaseDate(businessToday())
+    setPaymentDue('')
+    setInitialAmount('')
+    retry.current = null
     setNotes('')
     setConfirmNow(true)
     setFormError('')
@@ -120,14 +129,17 @@ export function PurchasesPage() {
     }
     setSaving(true)
     try {
-      const created = await purchaseService.createPurchase({
-        supplierId,
-        supplierInvoiceNumber,
-        purchaseDate,
-        notes,
-        confirmImmediately: confirmNow,
+      const payload = {
+        supplierId, supplierInvoiceNumber, purchaseDate, notes, confirmImmediately: confirmNow,
+        paymentDueDate: paymentDue || undefined,
+        payments: confirmNow && Number(initialAmount) > 0 ? [{ method: initialMethod, amount: initialAmount }] : undefined,
         items: lines,
-      })
+      }
+      const serialized = JSON.stringify(payload)
+      const key = retry.current?.body === serialized ? retry.current.key : crypto.randomUUID()
+      retry.current = { body: serialized, key }
+      const created = await purchaseService.createPurchase(payload, key)
+      retry.current = null
       setPurchases((prev) => [created, ...prev])
       await refreshAll()
       setCreateOpen(false)
@@ -155,7 +167,7 @@ export function PurchasesPage() {
       showToast({
         variant: 'success',
         title: `Confirmed ${updated.purchaseRef}`,
-        description: 'Stock quantities and weighted average costs updated in PostgreSQL.',
+        description: 'Stock and weighted average costs updated.'
       })
     } catch (err) {
       showToast({
@@ -257,6 +269,7 @@ export function PurchasesPage() {
                     <Badge variant={po.status === 'CONFIRMED' ? 'default' : 'secondary'}>
                       {po.status}
                     </Badge>
+                    {po.status === 'CONFIRMED' && <p className="mt-1 text-xs">{purchaseSettlementLabels[po.settlement?.status ?? 'UNKNOWN']}{po.settlement?.outstanding != null ? ' · ' + formatINR(Number(po.settlement.outstanding), true) : ''}</p>}
                   </TableCell>
                   <TableCell className="text-right">
                     {po.status === 'DRAFT' ? (
@@ -273,7 +286,10 @@ export function PurchasesPage() {
                         Confirm Receipt
                       </Button>
                     ) : (
-                      <Button size="sm" variant="outline" onClick={() => setReconciling(po)}>Verify payment status</Button>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {(!po.settlement || po.settlement.status === 'UNKNOWN' || po.settlement.historicalStatus) && <Button size="sm" variant="outline" onClick={() => setReconciling(po)}>Verify payment status</Button>}
+                        <Link className="self-center text-xs font-semibold text-emerald-800 underline" to={'/suppliers/' + po.supplierId + '/account'}>Supplier account</Link>
+                      </div>
                     )}
                   </TableCell>
                 </TableRow>
@@ -283,7 +299,8 @@ export function PurchasesPage() {
         )}
       </Card>
 
-      {reconciling && <ReconciliationDialog target={{ purchaseId: reconciling.id }} label={reconciling.purchaseRef} onClose={() => setReconciling(null)} />}
+      {reconciling && <ReconciliationDialog target={{ purchaseId: reconciling.id }} label={reconciling.purchaseRef} onClose={() => setReconciling(null)}
+        onSaved={() => { void purchaseService.listPurchases().then(setPurchases).catch(() => showToast({ variant: 'error', title: 'Unable to refresh purchases' })) }} />}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -336,6 +353,15 @@ export function PurchasesPage() {
               </div>
             </div>
 
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Label className="block">Payment due date<Input type="date" min={purchaseDate} value={paymentDue} onChange={(event) => setPaymentDue(event.target.value)} /></Label>
+              {confirmNow && <>
+                <Label className="block">Initial payment (₹)<Input type="number" min="0" step="0.01" value={initialAmount} onChange={(event) => setInitialAmount(event.target.value)} /></Label>
+                <Label className="block">Payment method<select className="mt-1 block w-full rounded border p-2" value={initialMethod} onChange={(event) => setInitialMethod(event.target.value as PaymentMethod)}>
+                  {Object.entries(tenderNames).map(([method, label]) => <option key={method} value={method}>{label}</option>)}
+                </select></Label>
+              </>}
+            </div>
             <div className="space-y-2 rounded-md border border-slate-200 p-3">
               <div className="flex items-center justify-between">
                 <Label>Received Line Items</Label>

@@ -1,12 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies.auth import require_admin, require_admin_claims
 from app.models.user import User
-from app.schemas.purchase import PurchaseCreateRequest, PurchaseRead
+from app.schemas.purchase import PurchaseConfirmRequest, PurchaseCreateRequest, PurchaseRead
 from app.services import purchase_service
 from app.utils.security import TokenClaims
 
@@ -24,16 +24,19 @@ def list_purchases(
 @router.post("", response_model=PurchaseRead, status_code=status.HTTP_201_CREATED)
 def create_purchase(
     payload: PurchaseCreateRequest,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     claims: TokenClaims = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ) -> PurchaseRead:
-    return purchase_service.create_purchase(db, payload, claims=claims)
+    return purchase_service.create_purchase(db, payload, claims=claims, request_key=idempotency_key)
 
 
 @router.post("/{purchase_id}/confirm", response_model=PurchaseRead)
 def confirm_purchase(
     purchase_id: uuid.UUID,
+    payload: PurchaseConfirmRequest | None = None,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     claims: TokenClaims = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ) -> PurchaseRead:
-    return purchase_service.confirm_purchase(db, purchase_id, claims=claims)
+    return purchase_service.confirm_purchase(db, purchase_id, claims=claims, payload=payload, request_key=idempotency_key)

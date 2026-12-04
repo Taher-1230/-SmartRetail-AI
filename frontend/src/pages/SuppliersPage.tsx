@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Building2, Edit2, History, Loader2, Plus, Search } from 'lucide-react'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageHeader } from '@/components/shared/PageHeader'
@@ -248,6 +249,7 @@ export function SuppliersPage() {
                   {isAdmin && (
                     <TableCell className="whitespace-nowrap text-right">
                       <div className="inline-flex items-center gap-1">
+                        <Link className="text-xs font-semibold text-emerald-800 underline" to={'/suppliers/' + sup.id + '/account'}>Account</Link>
                         <Button
                           variant="ghost"
                           size="icon"
