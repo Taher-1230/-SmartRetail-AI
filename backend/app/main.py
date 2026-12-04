@@ -12,9 +12,16 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from app.config import get_settings
-from app.database import DatabaseConfigurationError, get_engine
+from app.database import (
+    DatabaseCompatibilityError,
+    DatabaseConfigurationError,
+    MaintenanceModeError,
+    get_engine,
+    is_maintenance_mode,
+)
 from app.routers import (
     auth,
+    backups,
     categories,
     dashboard,
     import_export,
@@ -24,8 +31,10 @@ from app.routers import (
     purchases,
     returns,
     sales,
+    setup,
     store_settings,
     suppliers,
+    system,
     users,
 )
 from app.utils.errors import ApiError, api_error_handler, validation_error_handler
@@ -36,11 +45,25 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.4.0",
+    version="0.5.0",
     docs_url="/api/docs" if settings.app_env != "production" and not settings.desktop_mode else None,
     redoc_url=None,
     openapi_url="/openapi.json" if settings.app_env != "production" and not settings.desktop_mode else None,
 )
+
+
+@app.middleware("http")
+async def maintenance_mode_middleware(request: Request, call_next):
+    """Block business requests cleanly while backup restoration holds maintenance state."""
+    if is_maintenance_mode() and request.url.path not in {"/health", "/api/system/status"}:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Database maintenance or backup restore is in progress. Please wait.",
+                "code": "MAINTENANCE_MODE",
+            },
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -160,11 +183,24 @@ async def database_operational_handler(_request: Request, _exc: OperationalError
     )
 
 
+async def maintenance_mode_handler(_request: Request, exc: MaintenanceModeError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc), "code": "MAINTENANCE_MODE"})
+
+
+async def database_compatibility_handler(_request: Request, exc: DatabaseCompatibilityError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc), "code": "DATABASE_RECOVERY_REQUIRED"})
+
+
 app.add_exception_handler(ApiError, api_error_handler)  # type: ignore[arg-type]
 app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
 app.add_exception_handler(DatabaseConfigurationError, database_configuration_handler)  # type: ignore[arg-type]
 app.add_exception_handler(OperationalError, database_operational_handler)  # type: ignore[arg-type]
+app.add_exception_handler(MaintenanceModeError, maintenance_mode_handler)  # type: ignore[arg-type]
+app.add_exception_handler(DatabaseCompatibilityError, database_compatibility_handler)  # type: ignore[arg-type]
 
+app.include_router(system.router)
+app.include_router(setup.router)
+app.include_router(backups.router)
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(store_settings.router)
@@ -182,6 +218,7 @@ app.include_router(insights.router)
 
 @app.get("/health", tags=["System"])
 def health_check(
+    request: Request,
     nonce: str | None = Query(default=None),
 ) -> JSONResponse:
     current = get_settings()
@@ -202,25 +239,57 @@ def health_check(
         ).hexdigest()
         headers["X-SmartRetail-Desktop-Proof"] = proof
 
+    boot = getattr(request.app.state, "bootstrap_status", None)
+    if boot is not None and boot.database_status == "recovery_required":
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "degraded",
+                "database": "recovery_required",
+                "mode": mode,
+                "activeEnvironment": current.active_env,
+                "errorCode": boot.error_code,
+            },
+            headers=headers,
+        )
+
     try:
         engine = get_engine()
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
+        db_state_label = "connected"
+        if boot is not None and boot.database_status == "needs_setup":
+            db_state_label = "needs_setup"
         return JSONResponse(
             status_code=200,
-            content={"status": "ok", "database": "connected", "mode": mode},
+            content={
+                "status": "ok",
+                "database": db_state_label,
+                "mode": mode,
+                "activeEnvironment": current.active_env,
+            },
             headers=headers,
         )
     except DatabaseConfigurationError:
         return JSONResponse(
             status_code=200,
-            content={"status": "degraded", "database": "unconfigured", "mode": mode},
+            content={
+                "status": "degraded",
+                "database": "unconfigured",
+                "mode": mode,
+                "activeEnvironment": current.active_env,
+            },
             headers=headers,
         )
     except Exception:
         return JSONResponse(
             status_code=200,
-            content={"status": "degraded", "database": "unreachable", "mode": mode},
+            content={
+                "status": "degraded",
+                "database": "unreachable",
+                "mode": mode,
+                "activeEnvironment": current.active_env,
+            },
             headers=headers,
         )
 

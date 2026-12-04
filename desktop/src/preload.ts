@@ -11,6 +11,32 @@ const BRIDGE_API = {
     return ipcRenderer.invoke('desktop:restartBackend')
   },
 
+  switchEnvironment(environment: 'production' | 'demo'): Promise<unknown> {
+    return ipcRenderer.invoke('desktop:switchEnvironment', { environment })
+  },
+
+  reloadWindow(): Promise<unknown> {
+    return ipcRenderer.invoke('desktop:reloadWindow')
+  },
+
+  selectBackupDirectory(): Promise<unknown> {
+    return ipcRenderer.invoke('desktop:selectBackupDirectory')
+  },
+
+  selectAndVerifyBackupFile(): Promise<unknown> {
+    return ipcRenderer.invoke('desktop:selectAndVerifyBackupFile')
+  },
+
+  restoreBackupExclusive(payload: {
+    source: 'internal' | 'external'
+    filename?: string
+    candidateToken?: string
+    confirmPhrase: 'RESTORE'
+    allowDifferentInstance?: boolean
+  }): Promise<unknown> {
+    return ipcRenderer.invoke('desktop:restoreBackupExclusive', payload)
+  },
+
   listPrinters(): Promise<unknown> {
     return ipcRenderer.invoke('desktop:listPrinters')
   },

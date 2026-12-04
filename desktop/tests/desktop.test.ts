@@ -15,17 +15,22 @@ vi.mock('electron', () => ({
 }))
 import {
   loadDesktopPreferences,
+  loadOrCreateDpapiJwtSecret,
+  readActiveEnvironment,
   resolveDesktopAppPaths,
   resolveDesktopBucket,
+  resolveEnvironmentSubpaths,
   saveDesktopPreferences,
+  writeActiveEnvironment,
 } from '../src/app-paths'
 import {
+  BackendManager,
   findFreeLoopbackPort,
   sanitizeDiagnosticText,
   verifyHealthChallengeProof,
 } from '../src/backend-manager'
 import { renderCode128BSvg } from '../src/code128'
-import { assertTrustedIpcSender, isTrustedSenderUrl } from '../src/ipc-handlers'
+import { ALLOWED_IPC_CHANNELS, assertTrustedIpcSender, isTrustedSenderUrl } from '../src/ipc-handlers'
 import { buildIsolatedPrintHtml, escapeHtml, PrintPayloadSchema } from '../src/printer-manager'
 import {
   buildDesktopCspHeader,
@@ -96,19 +101,43 @@ describe('Desktop Security, CSP, IPC, Navigation & Static Server', () => {
       expect(resolveSafeStaticAssetPath(tmpDist, '/../../Windows/win.ini')).toBeNull()
       expect(resolveSafeStaticAssetPath(tmpDist, '/index.html')).toContain('index.html')
 
+      let currentApiOrigin = 'http://127.0.0.1:45123'
       const srv = await startLoopbackStaticServer({
         distDir: tmpDist,
-        getApiOrigin: () => 'http://127.0.0.1:45123',
+        getApiOrigin: () => currentApiOrigin,
       })
       try {
-        const res = await new Promise<{ status: number; csp: string | string[] | undefined }>((resolve) => {
+        const res = await new Promise<{
+          status: number
+          csp: string | string[] | undefined
+          cache: string | string[] | undefined
+        }>((resolve) => {
           http.get(`${srv.origin}/pos`, (r) => {
             r.resume()
-            resolve({ status: r.statusCode ?? 0, csp: r.headers['content-security-policy'] })
+            resolve({
+              status: r.statusCode ?? 0,
+              csp: r.headers['content-security-policy'],
+              cache: r.headers['cache-control'],
+            })
           })
         })
         expect(res.status).toBe(200)
         expect(String(res.csp)).toContain("connect-src 'self' http://127.0.0.1:45123")
+        expect(String(res.cache)).toBe('no-store')
+
+        // Simulate environment switch restarting backend on a new ephemeral loopback port + reloadWindow()
+        currentApiOrigin = 'http://127.0.0.1:45999'
+        const resAfterReload = await new Promise<{ status: number; csp: string | string[] | undefined }>(
+          (resolve) => {
+            http.get(`${srv.origin}/`, (r) => {
+              r.resume()
+              resolve({ status: r.statusCode ?? 0, csp: r.headers['content-security-policy'] })
+            })
+          },
+        )
+        expect(resAfterReload.status).toBe(200)
+        expect(String(resAfterReload.csp)).toContain("connect-src 'self' http://127.0.0.1:45999")
+        expect(String(resAfterReload.csp)).not.toContain('45123')
       } finally {
         await srv.close()
       }
@@ -164,5 +193,77 @@ describe('Desktop Security, CSP, IPC, Navigation & Static Server', () => {
     expect(html).toContain('Janta Creation &lt;Test&gt;')
     expect(html).toContain("default-src 'none'")
     expect(html).toContain('40mm')
+  })
+
+  it('persists DPAPI JWT secrets per environment and fails closed when DPAPI is unavailable', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-dpapi-'))
+    try {
+      const appPaths = resolveDesktopAppPaths({ isPackaged: true, explicitRoot: tmpBase })
+      expect(readActiveEnvironment(appPaths.config)).toBe('production')
+      writeActiveEnvironment(appPaths.config, 'demo')
+      expect(readActiveEnvironment(appPaths.config)).toBe('demo')
+
+      const prodSub = resolveEnvironmentSubpaths(appPaths, 'production')
+      const demoSub = resolveEnvironmentSubpaths(appPaths, 'demo')
+      expect(demoSub.backups).not.toBe(prodSub.backups)
+
+      // Mock DPAPI roundtrip
+      const mockSafeStorage = {
+        isEncryptionAvailable: () => true,
+        encryptString: (s: string) => Buffer.from(`DPAPI:${s}`, 'utf-8'),
+        decryptString: (b: Buffer) => b.toString('utf-8').replace(/^DPAPI:/, ''),
+      }
+      const s1 = loadOrCreateDpapiJwtSecret({
+        configDir: appPaths.config,
+        activeEnvironment: 'production',
+        safeStorage: mockSafeStorage,
+      })
+      const s2 = loadOrCreateDpapiJwtSecret({
+        configDir: appPaths.config,
+        activeEnvironment: 'production',
+        safeStorage: mockSafeStorage,
+      })
+      const demoSecret = loadOrCreateDpapiJwtSecret({
+        configDir: appPaths.config,
+        activeEnvironment: 'demo',
+        safeStorage: mockSafeStorage,
+      })
+      expect(s1).toBe(s2)
+      expect(demoSecret).not.toBe(s1)
+
+      // Refuses silent plaintext fallback when safeStorage is unavailable
+      expect(() =>
+        loadOrCreateDpapiJwtSecret({
+          configDir: appPaths.config,
+          activeEnvironment: 'production',
+          safeStorage: {
+            isEncryptionAvailable: () => false,
+            encryptString: () => Buffer.alloc(0),
+            decryptString: () => '',
+          },
+        }),
+      ).toThrow(/dpapi|plaintext/i)
+
+      // BackendManager surfaces fail-closed error cleanly without spawning
+      const bm = new BackendManager({
+        isPackaged: true,
+        backendDirOrExe: path.join(tmpBase, 'missing.exe'),
+        dataDir: tmpBase,
+        logFilePath: path.join(appPaths.logs, 'backend.log'),
+        allowedUiOrigin: 'http://127.0.0.1:5173',
+        jwtSecretProvider: () => {
+          throw new Error('Windows DPAPI secure storage is unavailable')
+        },
+      })
+      const status = await bm.start()
+      expect(status.phase).toBe('error')
+      expect(status.errorMessage).toContain('DPAPI')
+
+      expect(ALLOWED_IPC_CHANNELS).toContain('desktop:switchEnvironment')
+      expect(ALLOWED_IPC_CHANNELS).toContain('desktop:reloadWindow')
+      expect(ALLOWED_IPC_CHANNELS).toContain('desktop:restoreBackupExclusive')
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true })
+    }
   })
 })

@@ -4,10 +4,11 @@ from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_claims, get_current_user
 from app.models.user import User
 from app.schemas.sale import SaleCreateRequest, SaleListResponse, SaleRead
 from app.services import sale_service
+from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/sales", tags=["Sales"])
 
@@ -16,13 +17,13 @@ router = APIRouter(prefix="/api/sales", tags=["Sales"])
 def create_sale(
     payload: SaleCreateRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    current_user: User = Depends(get_current_user),
+    claims: TokenClaims = Depends(get_current_claims),
     db: Session = Depends(get_db),
 ) -> SaleRead:
     return sale_service.create_sale_checkout(
         db,
         payload,
-        current_user,
+        claims=claims,
         header_idempotency_key=idempotency_key,
     )
 

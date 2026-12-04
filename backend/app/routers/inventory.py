@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_claims, get_current_user
 from app.models.user import User
 from app.schemas.inventory import (
     InventoryAdjustRequest,
@@ -12,6 +12,7 @@ from app.schemas.inventory import (
 )
 from app.schemas.product import ProductRead
 from app.services import inventory_service
+from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
@@ -35,10 +36,10 @@ def get_low_stock(
 @router.post("/adjust", response_model=InventoryAdjustResponse, status_code=status.HTTP_201_CREATED)
 def adjust_inventory(
     payload: InventoryAdjustRequest,
-    current_user: User = Depends(get_current_user),
+    claims: TokenClaims = Depends(get_current_claims),
     db: Session = Depends(get_db),
 ) -> InventoryAdjustResponse:
-    return inventory_service.adjust_stock(db, payload, current_user)
+    return inventory_service.adjust_stock(db, payload, claims=claims)
 
 
 @router.get("/movements", response_model=list[StockMovementRead])

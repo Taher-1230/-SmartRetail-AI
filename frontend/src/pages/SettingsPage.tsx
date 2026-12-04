@@ -3,6 +3,8 @@ import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { FolderPlus, ImagePlus, Loader2, Printer, RefreshCw, Save, Trash2, UserPlus, Users } from 'lucide-react'
 import { z } from 'zod'
+import { SettingsBackupCard } from '@/components/settings/SettingsBackupCard'
+import { SettingsSecurityCard } from '@/components/settings/SettingsSecurityCard'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -255,9 +257,14 @@ export function SettingsPage() {
       taxPricingMode: values.taxPricingMode,
       defaultTaxRate: values.defaultTaxRate,
       defaultPrinterFormat: values.defaultPrinterFormat,
+      defaultBarcodeSize: settings.defaultBarcodeSize ?? '40x25',
       defaultReorderThreshold: values.defaultReorderThreshold,
       invoiceFooter: values.invoiceFooter,
       returnPolicy: values.returnPolicy,
+      stateName: settings.stateName ?? '',
+      autoBackupEnabled: settings.autoBackupEnabled ?? true,
+      backupRetentionCount: settings.backupRetentionCount ?? 14,
+      customBackupDir: settings.customBackupDir ?? null,
     }
     const res = await saveStoreSettings(payload)
     setSavingStore(false)
@@ -268,7 +275,7 @@ export function SettingsPage() {
     showToast({
       variant: 'success',
       title: 'Store configuration saved',
-      description: 'Store profile, GST registration, and invoice defaults saved to PostgreSQL.',
+      description: 'Store profile, GST registration, and invoice defaults saved to the store database.',
     })
   }
 
@@ -755,6 +762,10 @@ export function SettingsPage() {
           </Card>
         </div>
       )}
+
+      {user?.email && <SettingsSecurityCard userEmail={user.email} isAdmin={isAdmin} />}
+
+      {isDesktop && isAdmin && <SettingsBackupCard />}
 
       {isDesktop && (
         <Card>

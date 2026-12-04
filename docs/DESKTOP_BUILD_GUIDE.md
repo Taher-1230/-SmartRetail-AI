@@ -40,7 +40,7 @@ In development mode:
 
 ---
 
-## 4. Reproducible Production Build (`SmartRetail-Setup-0.1.0.exe`)
+## 4. Reproducible Production Build (`SmartRetail-Setup-0.2.1.exe`)
 
 ### Step A — Freeze FastAPI Backend Only (Optional Standalone Check)
 ```powershell
@@ -56,21 +56,22 @@ Executes four clean stages:
 1. Builds `frontend/dist` (`npm --prefix frontend run build`) with offline fonts and zero external Google Fonts CDNs.
 2. Freezes `backend/dist/smartretail-backend/smartretail-backend.exe` via `scripts/build-backend.ps1`.
 3. Compiles Electron TypeScript (`npm --prefix desktop run build`).
-4. Packages NSIS x64 preview installer (`desktop/electron-builder.yml`) and outputs:
-   - `desktop/dist-installer/SmartRetail-Setup-0.1.0.exe`
-   - `desktop/dist-installer/SmartRetail-Setup-0.1.0.exe.sha256`
+4. Packages NSIS x64 installer (`desktop/electron-builder.yml`) reading the version dynamically from `desktop/package.json` (`0.2.1`) and outputs:
+   - `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe`
+   - `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe.sha256`
 
 To verify installer integrity:
 ```powershell
-Get-Content desktop\dist-installer\SmartRetail-Setup-0.1.0.exe.sha256
-Get-FileHash -Algorithm SHA256 desktop\dist-installer\SmartRetail-Setup-0.1.0.exe
+Get-Content desktop\dist-installer\SmartRetail-Setup-0.2.1.exe.sha256
+Get-FileHash -Algorithm SHA256 desktop\dist-installer\SmartRetail-Setup-0.2.1.exe
 ```
 
 ---
 
 ## 5. Packaged Configuration & Security Notes
 
-- **No Bundled Credentials:** Neither `.env` nor database URLs/keys are packaged inside the installer. When launched for the first time without a database configured, SmartRetail boots to an explicit **Database Setup Required** screen.
-- **Configured Database (`runtime.env`):** For preview database connectivity in packaged mode before Day 5's embedded SQLite storage lands, place `DATABASE_URL=...` (and an optional persistent `JWT_SECRET_KEY=...`) inside `%LOCALAPPDATA%\SmartRetail\app\config\runtime.env`.
-- **Installer Behavior:** NSIS per-user installation (`perMachine: false`), Desktop & Start Menu shortcuts, and `deleteAppDataOnUninstall: false` so shop data, printer preferences, backups, and logs survive upgrades/uninstalls.
-- **Unsigned Preview Binary Caveat:** `SmartRetail-Setup-0.1.0.exe` is currently an **unsigned preview build** (no Authenticode code-signing certificate). Windows Defender SmartScreen may display an *"Unknown publisher"* warning during manual verification until a commercial code-signing certificate is configured for production release.
+- **Zero Bundled Credentials & Automatic Offline SQLite:** Neither `.env` nor database URLs/keys are packaged inside the installer. On Day 5 (`0.2.0`), when no `database.json` override is present, SmartRetail automatically initializes offline SQLite (`%LOCALAPPDATA%\SmartRetail\app\data\smartretail.db`) via Alembic `0001`–`0005` and opens the 5-step **Offline Store Setup Wizard**.
+- **Windows DPAPI Session Signing:** Per-environment JWT signing secrets (`jwt-secret-production.dpapi`, `jwt-secret-demo.dpapi`) are encrypted via Electron `safeStorage` (Windows DPAPI) inside `%LOCALAPPDATA%\SmartRetail\app\config\`; packaged mode fails closed rather than storing keys in plaintext.
+- **Optional PostgreSQL Override (`database.json`):** Advanced setups targeting an external PostgreSQL server can place `{"databaseUrl": "postgresql+psycopg://..."}` inside `%LOCALAPPDATA%\SmartRetail\app\config\database.json`.
+- **Installer Behavior:** NSIS per-user installation (`perMachine: false`), Desktop & Start Menu shortcuts, and `deleteAppDataOnUninstall: false` so shop data, printer preferences, backups, and logs survive `0.1.0 → 0.2.0` upgrades and uninstalls.
+- **Unsigned Installer Caveat:** `SmartRetail-Setup-0.2.0.exe` is an unsigned release build (no Authenticode certificate yet); Windows SmartScreen may prompt once during manual installation.

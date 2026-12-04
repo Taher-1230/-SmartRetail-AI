@@ -27,6 +27,8 @@ export type DiscountMode = 'AMOUNT' | 'PERCENT'
 
 export type PrinterFormat = 'A4' | '80MM' | '58MM'
 
+export type BarcodeLabelSize = '40x25' | '50x25' | 'A4'
+
 export type BillType = 'TAX_INVOICE' | 'RETAIL_BILL' | 'LEGACY_DEMO'
 
 export interface User {
@@ -230,6 +232,7 @@ export interface StoreSettings {
   logoDataUrl?: string | null
   address: string
   cityStatePin: string
+  stateName?: string
   phone: string
   email: string
   isGstRegistered: boolean
@@ -241,10 +244,115 @@ export interface StoreSettings {
   taxPricingMode: TaxPricingMode
   defaultTaxRate: number
   defaultPrinterFormat: PrinterFormat
+  defaultBarcodeSize?: BarcodeLabelSize
   defaultReorderThreshold: number
   invoiceFooter: string
   returnPolicy: string
+  setupCompleted?: boolean
+  setupMode?: 'PRODUCTION' | 'DEMO'
+  autoBackupEnabled?: boolean
+  backupRetentionCount?: number
+  customBackupDir?: string | null
+  lastBackupAt?: string | null
+  dbInstanceId?: string
   updatedAt?: string
+}
+
+export interface RecoverableBackupSummary {
+  backupId: string
+  filename: string
+  filePath: string
+  createdAt: string
+  triggerType: string
+  environment: 'production' | 'demo'
+  schemaVersion: string | null
+  sha256: string
+  sizeBytes: number
+  checksumValid: boolean
+}
+
+export interface SystemStatus {
+  mode: 'desktop' | 'web'
+  activeEnvironment: 'production' | 'demo'
+  databaseDialect: string
+  databaseStatus: 'ready' | 'needs_setup' | 'recovery_required' | 'unconfigured' | 'maintenance'
+  setupCompleted: boolean
+  hasAdmin: boolean
+  schemaVersion?: string | null
+  dbPath?: string | null
+  errorCode?: string | null
+  message?: string | null
+  recoveryEnabled: boolean
+  recoverableBackups: RecoverableBackupSummary[]
+}
+
+export interface SetupCompleteInput {
+  setupMode: 'PRODUCTION' | 'DEMO'
+  storeName: string
+  ownerName: string
+  address: string
+  cityStatePin: string
+  stateName: string
+  phone: string
+  email: string
+  logoDataUrl?: string | null
+  isGstRegistered: boolean
+  gstin?: string | null
+  storeStateCode: string
+  invoicePrefix: string
+  defaultPrinterFormat: PrinterFormat
+  defaultBarcodeSize: BarcodeLabelSize
+  invoiceFooter: string
+  returnPolicy: string
+  autoBackupEnabled: boolean
+  backupRetentionCount: number
+  customBackupDir?: string | null
+  adminName: string
+  adminEmail: string
+  adminPassword: string
+  confirmPassword: string
+}
+
+export interface SetupCompleteResponse {
+  storeSettings: StoreSettings
+  adminUser: User
+  recoveryCode: string
+  warning: string
+}
+
+export interface BackupRecord {
+  backupId: string
+  filename: string
+  filePath: string
+  externalCopyPath?: string | null
+  createdAt: string
+  triggerType: string
+  environment: 'production' | 'demo'
+  schemaVersion: string | null
+  dbInstanceId?: string | null
+  sha256: string
+  sizeBytes: number
+  recordCounts: Record<string, number>
+  checksumValid: boolean
+}
+
+export interface BackupVerifyResult {
+  valid: boolean
+  environment?: string | null
+  schemaVersion?: string | null
+  dbInstanceId?: string | null
+  sameDatabaseInstance: boolean
+  sha256: string
+  recordCounts: Record<string, number>
+  errors: string[]
+}
+
+export interface BackupListResponse {
+  items: BackupRecord[]
+  lastBackupAt?: string | null
+  autoBackupEnabled: boolean
+  backupRetentionCount: number
+  customBackupDir?: string | null
 }
 
 export type StoreSettingsUpdate = Omit<StoreSettings, 'id' | 'currencyCode' | 'currencySymbol' | 'updatedAt'>

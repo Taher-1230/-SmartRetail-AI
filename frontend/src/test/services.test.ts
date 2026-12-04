@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiClientError, apiClient, setUnauthorizedHandler } from '@/services/apiClient'
 import { analyticsService } from '@/services/analyticsService'
 import { authService } from '@/services/authService'
+import { backupService } from '@/services/backupService'
 import { importExportService } from '@/services/importExportService'
 import { productService } from '@/services/productService'
 import { purchaseService } from '@/services/purchaseService'
 import { returnService } from '@/services/returnService'
+import { setupService } from '@/services/setupService'
 import { DEFAULT_STORE_SETTINGS, storageService } from '@/services/storageService'
 import { insightsService } from '@/services/insightsService'
 import { isDesktopRuntime } from '@/runtime/desktopBridge'
@@ -383,5 +385,61 @@ describe('apiClient & HTTP Services', () => {
     const insights = await insightsService.getInsights('30d', true)
     expect(insights.excludeDemo).toBe(true)
     expect(String(fetchMock.mock.calls[0][0])).toContain('/api/insights?range=30d&excludeDemo=true')
+  })
+
+  it('calls Day 5 setup, backup, and offline password recovery endpoints accurately', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            mode: 'desktop',
+            activeEnvironment: 'production',
+            databaseDialect: 'sqlite',
+            databaseStatus: 'needs_setup',
+            setupCompleted: false,
+            hasAdmin: false,
+            recoveryEnabled: true,
+            recoverableBackups: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [],
+            autoBackupEnabled: true,
+            backupRetentionCount: 14,
+            customBackupDir: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            message: 'Password reset completed.',
+            recoveryCode: 'SR-AAAA-BBBB-CCCC-DDDD',
+            warning: 'Save securely.',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    globalThis.fetch = fetchMock
+
+    const status = await setupService.getSystemStatus()
+    expect(status.databaseStatus).toBe('needs_setup')
+
+    const list = await backupService.listBackups()
+    expect(list.backupRetentionCount).toBe(14)
+
+    const rec = await authService.recoverPassword(
+      'owner@store.in',
+      'sr-1111-2222-3333-4444',
+      'NewPass123!',
+      'NewPass123!',
+    )
+    expect(rec.recoveryCode).toBe('SR-AAAA-BBBB-CCCC-DDDD')
   })
 })

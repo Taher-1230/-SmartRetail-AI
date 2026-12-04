@@ -9,6 +9,8 @@ from openpyxl import Workbook, load_workbook
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.database import run_in_write_transaction
+from app.dependencies.auth import revalidate_actor
 from app.models.category import Category
 from app.models.product import Product
 from app.models.purchase import Purchase, PurchaseItem
@@ -23,6 +25,8 @@ from app.schemas.import_export import (
 from app.schemas.product import BARCODE_PATTERN, HSN_PATTERN, SKU_PATTERN
 from app.services import counter_service, store_setting_service
 from app.utils.errors import ApiError
+from app.utils.money import q4
+from app.utils.security import TokenClaims
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024  # 2 MB
 MAX_XLSX_UNCOMPRESSED_BYTES = 15 * 1024 * 1024  # 15 MB zip-bomb limit
@@ -291,9 +295,11 @@ def preview_product_import(db: Session, filename: str, raw_bytes: bytes) -> Impo
 def confirm_product_import(
     db: Session,
     rows: list[ImportConfirmRowInput],
-    admin: User,
+    admin: User | None = None,
+    *,
+    claims: TokenClaims | None = None,
 ) -> int:
-    """Revalidate every submitted row against live PostgreSQL before committing new SKUs."""
+    """Revalidate every submitted row inside write lock before committing new SKUs."""
     raw_entries = [
         (
             idx + 1,
@@ -317,61 +323,65 @@ def confirm_product_import(
         for idx, r in enumerate(rows)
     ]
 
-    revalidated = _validate_normalized_rows(db, raw_entries)
-    bad = [r for r in revalidated if not r.valid]
-    if bad:
-        first = bad[0]
-        raise ApiError(
-            422,
-            f"Row {first.row_number} ({first.sku or 'unknown'}) failed server validation: {'; '.join(first.errors)}",
-            "IMPORT_VALIDATION_FAILED",
-        )
-
-    cat_map = {c.name.lower(): c for c in db.scalars(select(Category)).all()}
-    store = store_setting_service.get_or_create_store_setting(db)
-
-    created = 0
-    for row in revalidated:
-        category = cat_map[row.category.lower()]
-        barcode_val = row.barcode or counter_service.next_internal_barcode(db, store.invoice_prefix)
-        prod = Product(
-            name=row.name,
-            sku=row.sku,
-            barcode=barcode_val,
-            barcode_source=row.barcode_source,
-            category_id=category.id,
-            brand=row.brand,
-            colour=row.colour,
-            size=row.size,
-            hsn_code=row.hsn_code,
-            tax_rate=row.tax_rate,
-            purchase_price=row.purchase_price,
-            selling_price=row.selling_price,
-            stock_quantity=row.stock_quantity,
-            reorder_threshold=row.reorder_threshold,
-            is_active=True,
-            is_demo=False,
-        )
-        db.add(prod)
-        db.flush()
-        if row.stock_quantity > 0:
-            db.add(
-                StockMovement(
-                    product_id=prod.id,
-                    actor_id=admin.id,
-                    movement_type="RESTOCK",
-                    previous_quantity=0,
-                    quantity_change=row.stock_quantity,
-                    new_quantity=row.stock_quantity,
-                    unit_cost_snapshot=row.purchase_price,
-                    reason="Bulk product import initial stock",
-                    is_demo=False,
-                )
+    def _op(tx_db: Session) -> int:
+        actor = revalidate_actor(tx_db, claims=claims, actor=admin, require_admin=True)
+        revalidated = _validate_normalized_rows(tx_db, raw_entries)
+        bad = [r for r in revalidated if not r.valid]
+        if bad:
+            first = bad[0]
+            raise ApiError(
+                422,
+                f"Row {first.row_number} ({first.sku or 'unknown'}) failed server validation: {'; '.join(first.errors)}",
+                "IMPORT_VALIDATION_FAILED",
             )
-        created += 1
 
-    db.commit()
-    return created
+        cat_map = {c.name.lower(): c for c in tx_db.scalars(select(Category)).all()}
+        store = store_setting_service.get_or_create_store_setting(tx_db)
+
+        created = 0
+        for row in revalidated:
+            category = cat_map[row.category.lower()]
+            barcode_val = row.barcode or counter_service.next_internal_barcode(tx_db, store.invoice_prefix)
+            prod = Product(
+                name=row.name,
+                sku=row.sku,
+                barcode=barcode_val,
+                barcode_source=row.barcode_source,
+                category_id=category.id,
+                brand=row.brand,
+                colour=row.colour,
+                size=row.size,
+                hsn_code=row.hsn_code,
+                tax_rate=row.tax_rate,
+                purchase_price=row.purchase_price,
+                purchase_price_exact=q4(row.purchase_price),
+                selling_price=row.selling_price,
+                stock_quantity=row.stock_quantity,
+                reorder_threshold=row.reorder_threshold,
+                is_active=True,
+                is_demo=False,
+            )
+            tx_db.add(prod)
+            tx_db.flush()
+            if row.stock_quantity > 0:
+                tx_db.add(
+                    StockMovement(
+                        product_id=prod.id,
+                        actor_id=actor.id,
+                        movement_type="RESTOCK",
+                        previous_quantity=0,
+                        quantity_change=row.stock_quantity,
+                        new_quantity=row.stock_quantity,
+                        unit_cost_snapshot=row.purchase_price,
+                        reason="Bulk product import initial stock",
+                        is_demo=False,
+                    )
+                )
+            created += 1
+
+        return created
+
+    return run_in_write_transaction(db, _op)
 
 
 def build_tabular_bytes(

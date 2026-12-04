@@ -14,6 +14,7 @@ from app.schemas.dashboard import (
     RevenueTrendPointRead,
     TopProductPointRead,
 )
+from app.utils.money import q2, raw_money_expr, raw_sum_money, sum_money_to_decimal
 
 
 def _cutoff_for_range(
@@ -43,12 +44,18 @@ def _cutoff_for_range(
     return cutoff, None
 
 
-def _net_sale_expr():
-    return func.coalesce(Sale.taxable_amount, Sale.total_amount - Sale.tax_amount)
+def _net_sale_expr(dialect_name: str):
+    taxable = raw_money_expr(Sale.taxable_amount, dialect_name)
+    total = raw_money_expr(Sale.total_amount, dialect_name)
+    tax = raw_money_expr(Sale.tax_amount, dialect_name)
+    return func.coalesce(taxable, total - tax)
 
 
-def _net_sale_item_expr():
-    return func.coalesce(SaleItem.taxable_value, SaleItem.line_total - SaleItem.tax_amount)
+def _net_sale_item_expr(dialect_name: str):
+    taxable = raw_money_expr(SaleItem.taxable_value, dialect_name)
+    line_total = raw_money_expr(SaleItem.line_total, dialect_name)
+    tax = raw_money_expr(SaleItem.tax_amount, dialect_name)
+    return func.coalesce(taxable, line_total - tax)
 
 
 def get_dashboard_summary(
@@ -60,11 +67,12 @@ def get_dashboard_summary(
     exclude_demo: bool = False,
     include_profit: bool = True,
 ) -> DashboardSummaryRead:
+    dialect = db.get_bind().dialect.name
     start_dt, end_dt = _cutoff_for_range(range_key, start_date, end_date)
     stmt = select(
-        func.coalesce(func.sum(_net_sale_expr()), 0),
-        func.coalesce(func.sum(Sale.tax_amount), 0),
-        func.coalesce(func.sum(Sale.gross_profit), 0),
+        raw_sum_money(_net_sale_expr(dialect), dialect),
+        raw_sum_money(Sale.tax_amount, dialect),
+        raw_sum_money(Sale.gross_profit, dialect),
         func.count(Sale.id),
     )
     if exclude_demo:
@@ -77,9 +85,9 @@ def get_dashboard_summary(
     net_rev_raw, tax_raw, gross_profit_raw, txn_count = db.execute(stmt).one()
 
     ret_stmt = select(
-        func.coalesce(func.sum(SalesReturn.subtotal_refund), 0),
-        func.coalesce(func.sum(SalesReturn.tax_refund), 0),
-        func.coalesce(func.sum(SalesReturn.profit_reversal), 0),
+        raw_sum_money(SalesReturn.subtotal_refund, dialect),
+        raw_sum_money(SalesReturn.tax_refund, dialect),
+        raw_sum_money(SalesReturn.profit_reversal, dialect),
     )
     if exclude_demo:
         ret_stmt = ret_stmt.join(Sale, SalesReturn.sale_id == Sale.id).where(
@@ -91,21 +99,25 @@ def get_dashboard_summary(
         ret_stmt = ret_stmt.where(SalesReturn.created_at <= end_dt)
     ret_rev_raw, ret_tax_raw, ret_profit_raw = db.execute(ret_stmt).one()
 
-    total_revenue = Decimal(str(net_rev_raw)) - Decimal(str(ret_rev_raw))
-    tax_collected = Decimal(str(tax_raw)) - Decimal(str(ret_tax_raw))
-    gross_profit = Decimal(str(gross_profit_raw)) - Decimal(str(ret_profit_raw))
+    gross_net_rev = sum_money_to_decimal(dialect, net_rev_raw)
+    total_revenue = gross_net_rev - sum_money_to_decimal(dialect, ret_rev_raw)
+    tax_collected = sum_money_to_decimal(dialect, tax_raw) - sum_money_to_decimal(dialect, ret_tax_raw)
+    gross_profit = sum_money_to_decimal(dialect, gross_profit_raw) - sum_money_to_decimal(
+        dialect, ret_profit_raw
+    )
     total_transactions = int(txn_count or 0)
 
     avg_order = (
-        (Decimal(str(net_rev_raw)) / total_transactions).quantize(Decimal("0.01"))
+        q2(gross_net_rev / Decimal(total_transactions))
         if total_transactions > 0
         else Decimal("0.00")
     )
-    margin_pct = (
-        round(float((gross_profit / total_revenue) * Decimal("100")), 1)
-        if total_revenue > 0
-        else 0.0
+    margin_dec = (
+        ((gross_profit / total_revenue) * Decimal("100")).quantize(Decimal("0.1"))
+        if total_revenue > Decimal("0.00")
+        else Decimal("0.0")
     )
+    margin_pct = float(margin_dec)
 
     low_stock_count = int(
         db.scalar(
@@ -148,8 +160,13 @@ def get_revenue_trend(
     exclude_demo: bool = False,
     include_profit: bool = True,
 ) -> list[RevenueTrendPointRead]:
+    dialect = db.get_bind().dialect.name
     start_dt, end_dt = _cutoff_for_range(range_key, start_date, end_date)
-    stmt = select(Sale.created_at, _net_sale_expr(), Sale.gross_profit)
+    stmt = select(
+        Sale.created_at,
+        raw_money_expr(_net_sale_expr(dialect), dialect),
+        Sale.gross_profit,
+    )
     if exclude_demo:
         stmt = stmt.where(Sale.is_demo.is_(False), Sale.bill_type != "LEGACY_DEMO")
     if start_dt is not None:
@@ -173,7 +190,7 @@ def get_revenue_trend(
                 "transactions": 0,
             }
 
-    for created_at, net_rev, gross_profit in rows:
+    for created_at, net_rev_raw, gross_profit in rows:
         key = created_at.strftime("%Y-%m-%d")
         if key not in buckets:
             buckets[key] = {
@@ -182,9 +199,10 @@ def get_revenue_trend(
                 "profit": Decimal("0.00"),
                 "transactions": 0,
             }
-        buckets[key]["revenue"] = Decimal(str(buckets[key]["revenue"])) + Decimal(str(net_rev))
-        buckets[key]["profit"] = Decimal(str(buckets[key]["profit"])) + Decimal(str(gross_profit))
-        buckets[key]["transactions"] = int(buckets[key]["transactions"]) + 1
+        net_rev = sum_money_to_decimal(dialect, net_rev_raw)
+        buckets[key]["revenue"] = buckets[key]["revenue"] + net_rev  # type: ignore[operator]
+        buckets[key]["profit"] = buckets[key]["profit"] + gross_profit  # type: ignore[operator]
+        buckets[key]["transactions"] = int(buckets[key]["transactions"]) + 1  # type: ignore[arg-type]
 
     ret_stmt = select(SalesReturn.created_at, SalesReturn.subtotal_refund, SalesReturn.profit_reversal)
     if exclude_demo:
@@ -204,16 +222,16 @@ def get_revenue_trend(
                 "profit": Decimal("0.00"),
                 "transactions": 0,
             }
-        buckets[key]["revenue"] = Decimal(str(buckets[key]["revenue"])) - Decimal(str(sub_ref))
-        buckets[key]["profit"] = Decimal(str(buckets[key]["profit"])) - Decimal(str(prof_rev))
+        buckets[key]["revenue"] = buckets[key]["revenue"] - sub_ref  # type: ignore[operator]
+        buckets[key]["profit"] = buckets[key]["profit"] - prof_rev  # type: ignore[operator]
 
     return [
         RevenueTrendPointRead(
             date_key=date_key,
             label=str(val["label"]),
-            revenue=Decimal(str(val["revenue"])),
-            profit=Decimal(str(val["profit"])) if include_profit else None,
-            transactions=int(val["transactions"]),
+            revenue=val["revenue"],  # type: ignore[arg-type]
+            profit=val["profit"] if include_profit else None,  # type: ignore[arg-type]
+            transactions=int(val["transactions"]),  # type: ignore[arg-type]
         )
         for date_key, val in sorted(buckets.items(), key=lambda pair: pair[0])
     ]
@@ -227,10 +245,11 @@ def get_category_sales(
     end_date: str | None = None,
     exclude_demo: bool = False,
 ) -> list[CategorySalesPointRead]:
+    dialect = db.get_bind().dialect.name
     start_dt, end_dt = _cutoff_for_range(range_key, start_date, end_date)
     stmt = select(
         SaleItem.category_name_snapshot,
-        func.coalesce(func.sum(_net_sale_item_expr()), 0),
+        raw_sum_money(_net_sale_item_expr(dialect), dialect),
         func.coalesce(func.sum(SaleItem.quantity), 0),
     ).join(Sale, SaleItem.sale_id == Sale.id)
 
@@ -245,13 +264,13 @@ def get_category_sales(
     rows = db.execute(stmt).all()
 
     by_cat: dict[str, list[Decimal | int]] = {
-        cat: [Decimal(str(rev)), int(units)] for cat, rev, units in rows
+        cat: [sum_money_to_decimal(dialect, rev_raw), int(units)] for cat, rev_raw, units in rows
     }
 
     ret_stmt = (
         select(
             SaleItem.category_name_snapshot,
-            func.coalesce(func.sum(ReturnItem.net_refund_amount), 0),
+            raw_sum_money(ReturnItem.net_refund_amount, dialect),
             func.coalesce(func.sum(ReturnItem.quantity), 0),
         )
         .join(SaleItem, ReturnItem.sale_item_id == SaleItem.id)
@@ -266,15 +285,15 @@ def get_category_sales(
     if end_dt is not None:
         ret_stmt = ret_stmt.where(SalesReturn.created_at <= end_dt)
     ret_stmt = ret_stmt.group_by(SaleItem.category_name_snapshot)
-    for cat, rev_ref, qty_ref in db.execute(ret_stmt).all():
+    for cat, rev_ref_raw, qty_ref in db.execute(ret_stmt).all():
         if cat in by_cat:
-            by_cat[cat][0] = Decimal(str(by_cat[cat][0])) - Decimal(str(rev_ref))
+            by_cat[cat][0] = by_cat[cat][0] - sum_money_to_decimal(dialect, rev_ref_raw)  # type: ignore[operator]
             by_cat[cat][1] = max(0, int(by_cat[cat][1]) - int(qty_ref))
 
     results = [
         CategorySalesPointRead(
             category=cat,
-            revenue=Decimal(str(vals[0])),
+            revenue=vals[0],  # type: ignore[arg-type]
             units_sold=int(vals[1]),
         )
         for cat, vals in by_cat.items()
@@ -291,6 +310,7 @@ def get_top_products(
     end_date: str | None = None,
     exclude_demo: bool = False,
 ) -> list[TopProductPointRead]:
+    dialect = db.get_bind().dialect.name
     start_dt, end_dt = _cutoff_for_range(range_key, start_date, end_date)
     stmt = (
         select(
@@ -299,7 +319,7 @@ def get_top_products(
             SaleItem.sku_snapshot,
             SaleItem.category_name_snapshot,
             SaleItem.quantity,
-            _net_sale_item_expr(),
+            raw_money_expr(_net_sale_item_expr(dialect), dialect),
         )
         .join(Sale, SaleItem.sale_id == Sale.id)
     )
@@ -312,7 +332,7 @@ def get_top_products(
 
     rows = db.execute(stmt).all()
     grouped: dict[str, dict[str, object]] = defaultdict(dict)
-    for pid, name, sku, cat, qty, net_line in rows:
+    for pid, name, sku, cat, qty, net_line_raw in rows:
         key = str(pid)
         if key not in grouped:
             grouped[key] = {
@@ -324,7 +344,9 @@ def get_top_products(
                 "revenue": Decimal("0.00"),
             }
         grouped[key]["units_sold"] = int(grouped[key]["units_sold"]) + int(qty)
-        grouped[key]["revenue"] = Decimal(str(grouped[key]["revenue"])) + Decimal(str(net_line))
+        grouped[key]["revenue"] = grouped[key]["revenue"] + sum_money_to_decimal(  # type: ignore[operator]
+            dialect, net_line_raw
+        )
 
     ret_stmt = (
         select(
@@ -346,9 +368,9 @@ def get_top_products(
         key = str(pid)
         if key in grouped:
             grouped[key]["units_sold"] = max(0, int(grouped[key]["units_sold"]) - int(qty_ref))
-            grouped[key]["revenue"] = Decimal(str(grouped[key]["revenue"])) - Decimal(str(net_ref))
+            grouped[key]["revenue"] = grouped[key]["revenue"] - net_ref  # type: ignore[operator]
 
-    sorted_items = sorted(grouped.values(), key=lambda x: Decimal(str(x["revenue"])), reverse=True)[:limit]
+    sorted_items = sorted(grouped.values(), key=lambda x: x["revenue"], reverse=True)[:limit]  # type: ignore[arg-type, return-value]
     return [
         TopProductPointRead(
             product_id=item["product_id"],  # type: ignore[arg-type]
@@ -356,7 +378,7 @@ def get_top_products(
             sku=str(item["sku"]),
             category=str(item["category"]),
             units_sold=int(item["units_sold"]),
-            revenue=Decimal(str(item["revenue"])),
+            revenue=item["revenue"],  # type: ignore[arg-type]
         )
         for item in sorted_items
     ]

@@ -1,4 +1,4 @@
-# SmartRetail AI — Relational Database Schema (Through Day 3)
+# SmartRetail AI — Relational Database Schema (Through Day 5)
 
 **Database Engine:** PostgreSQL (Supabase Session Pooler, TLS/SSL `sslmode=require`)  
 **ORM & Migrations:** SQLAlchemy 2.x + Alembic (`0001_initial_schema` → `0002_enable_rls_lockdown` → `0003_day3_p0_core_billing` → `0004_day3_p1_operations`)  
@@ -152,3 +152,13 @@ erDiagram
 - Allowed `movement_type` values: `'RESTOCK'`, `'ADJUSTMENT'`, `'SALE'`, `'INITIAL_SEED'`, `'PURCHASE'`, `'RETURN_RESTOCK'`, `'RETURN_DAMAGED'`.
 - Linked foreign keys: `sale_id`, `purchase_id`, `return_id` (`ON DELETE SET NULL`), plus `unit_cost_snapshot`.
 - Check constraint ensures `(quantity_change != 0 OR movement_type = 'RETURN_DAMAGED')` so damaged returns create audit entries without altering sellable inventory.
+
+---
+
+## 3. Day 5 SQLite Parity & Offline Schema Extensions *(Migration `0005`)*
+
+- **Offline Engine:** Desktop packaged builds use embedded SQLite 3 (`WAL` mode, `PRAGMA foreign_keys = ON`, `BEGIN IMMEDIATE` write transactions); web mode preserves PostgreSQL `0001`–`0004`.
+- **`users` Extensions:** `token_version` (`>= 1` CHECK, revokes prior sessions on password reset/restore), `recovery_code_hash` (Argon2id), `recovery_code_generated_at`.
+- **`store_settings` Extensions:** `setup_completed`, `setup_mode` (`'PRODUCTION' | 'DEMO'`), `state_name`, `default_barcode_size` (`'40x25' | '50x25' | 'A4'`), `auto_backup_enabled`, `backup_retention_count`, `custom_backup_dir`, `last_backup_at`, `db_instance_id`.
+- **`products` Precision Extension:** `purchase_price_exact` (`ExactWacCost` — 4-decimal ₹ / `INTEGER × 10,000` on SQLite) alongside `purchase_price` (`ExactMoney`).
+- **SQLite Constraint & Type Integrity:** Explicit Python `Decimal` conversion of any pre-existing values to integers (`typeof(col) = 'integer'` CHECKs), 32-char hex UUID normalization, restored `stock_movements` foreign keys, partial unique index `uq_purchases_supplier_invoice_nonempty`, and post-upgrade `PRAGMA integrity_check` + `PRAGMA foreign_key_check` (`docs/SQLITE_ARCHITECTURE.md`, `docs/FINANCIAL_PRECISION.md`).

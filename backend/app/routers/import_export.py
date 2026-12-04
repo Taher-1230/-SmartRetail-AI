@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies.auth import get_current_user, require_admin
+from app.dependencies.auth import get_current_user, require_admin, require_admin_claims
 from app.models.user import User
 from app.schemas.import_export import (
     ImportConfirmRequest,
@@ -12,6 +12,7 @@ from app.schemas.import_export import (
     ImportPreviewResponse,
 )
 from app.services import import_export_service
+from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/import-export", tags=["Import & Export"])
 
@@ -47,13 +48,13 @@ async def preview_import(
 @router.post("/products/confirm", response_model=ImportConfirmResponse)
 def confirm_import(
     payload: ImportConfirmRequest,
-    admin: User = Depends(require_admin),
+    claims: TokenClaims = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ) -> ImportConfirmResponse:
-    created = import_export_service.confirm_product_import(db, payload.rows, admin)
+    created = import_export_service.confirm_product_import(db, payload.rows, claims=claims)
     return ImportConfirmResponse(
         created_count=created,
-        message=f"Successfully imported {created} new product(s) into PostgreSQL.",
+        message=f"Successfully imported {created} new product(s).",
     )
 
 

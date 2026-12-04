@@ -1,18 +1,17 @@
-# SmartRetail AI — AI-Powered Retail Management & Business Intelligence Platform
+# SmartRetail AI — Offline-First Retail Management Platform (Janta Creation)
 
-A full-stack retail operations and business intelligence platform built for Indian retail stores, configured in Day 3 for **Janta Creation** (travelling bags, women's handbags, men's bags & accessories, wedding merchandise, decorative items, and festive gifts).
+A full-stack offline-first Windows desktop and web retail management platform built for Indian retail stores, configured for **Janta Creation** (travelling bags, women's handbags, men's bags & accessories, wedding merchandise, decorative items, and festive gifts).
 
 ## Monorepo Structure
 
 ```text
 SmartRetail-AI/
-├── desktop/      # Electron 35 desktop shell, loopback static server, IPC & Windows NSIS packaging (Day 4)
-├── frontend/     # React 19 + TypeScript + Vite + Tailwind CSS + jsbarcode + jsPDF
-├── backend/      # FastAPI + SQLAlchemy 2.x + Alembic + PostgreSQL + PyInstaller desktop entry
+├── desktop/      # Electron 35 desktop shell, DPAPI secret store, IPC, printer & NSIS packaging (Days 4–5)
+├── frontend/     # React 19 + TypeScript + Vite + Tailwind CSS + Setup/Recovery Wizard + jsbarcode + jsPDF
+├── backend/      # FastAPI + SQLAlchemy 2.x + Alembic + Offline SQLite (WAL/BEGIN IMMEDIATE) + PostgreSQL web support
 ├── scripts/      # PowerShell desktop dev/build/packaging scripts & Windows icon generator
-├── ml/           # Demand forecasting & market basket models (Postponed until shop data collection)
-├── tests/        # Cross-stack integration & E2E suites (Day 5 offline verification)
-├── docs/         # Architecture, Day 1–4 reports, build guide, SQLite migration plan & retail SOPs
+├── ml/           # Demand forecasting & market basket models (Postponed until genuine shop data collection)
+├── docs/         # Architecture, Days 1–5 reports, SQLite/financial/backup/setup guides & retail SOPs
 ├── README.md
 └── .gitignore
 ```
@@ -36,9 +35,17 @@ SmartRetail-AI/
 ### Day 4 Windows Desktop Application
 - **Electron 35 Desktop Shell (`desktop/`)**: Dedicated sandboxed renderer (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), loopback static UI server with offline CSP (`default-src 'self'`), zero Google Fonts CDNs, persistent clamped window bounds, and separated `%LOCALAPPDATA%\SmartRetail\{dev|test|app}` directories.
 - **Loopback Mutual Security**: Per-launch CSPRNG `SMARTRETAIL_DESKTOP_TOKEN` confined strictly to Electron Main + FastAPI env, injected on main-window backend requests only, paired with `/health?nonce=<hex>` HMAC-SHA256 `X-SmartRetail-Desktop-Proof` verification and protected `POST /_internal/shutdown`.
-- **Reproducible Packaging (`scripts/build-desktop.ps1`)**: Isolated `backend/.venv-pack` (`pyinstaller==6.22.3` on Python `3.14.3`) builds `backend/dist/smartretail-backend/smartretail-backend.exe` and `electron-builder` outputs `desktop/dist-installer/SmartRetail-Setup-0.1.0.exe` (with `.sha256`) without bundling `.env` or private databases.
+- **Reproducible Packaging (`scripts/build-desktop.ps1`)**: Isolated `backend/.venv-pack` (`pyinstaller==6.22.3` on Python `3.14.3`) builds `backend/dist/smartretail-backend/smartretail-backend.exe` and `electron-builder` outputs `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe` (with `.sha256`) without bundling `.env` or private databases.
 - **Database-Backed Business Insights (`GET /api/insights`, `BusinessInsightsPage`)**: Replaces simulated AI heuristics with real SQL restock alerts, fast/slow-moving products (`slowMovingReady` gated on `>=5` txns), category margin breakdowns (`employee` profit masking), and `excludeDemo=true` filtering.
 - **Isolated Windows Printing & PDF Export**: Typed IPC (`desktop/src/printer-manager.ts`) renders hidden offscreen A4/80mm/58mm invoices and Code 128 barcode labels (`40×25 mm`, `50×25 mm`, `A4`), configurable default receipt/barcode printers on `SettingsPage`, and native Save PDF dialogs.
+
+### Day 5 Complete Offline Retail Software (`0.2.0`)
+- **Offline SQLite Persistence & Concurrency (`backend/app/database.py`, Migration `0005`)**: Packaged desktop installs run completely offline using `%LOCALAPPDATA%\SmartRetail\app\data\smartretail.db` (`WAL` mode, `PRAGMA foreign_keys = ON`, `BEGIN IMMEDIATE` write transactions with bounded lock retries), while preserving PostgreSQL web mode whenever `DATABASE_URL` is configured.
+- **Exact Minor-Unit Financial Precision (`backend/app/utils/money.py`)**: `ExactMoney` (`INTEGER × 100` paise), `ExactWacCost` (`INTEGER × 10,000` 4-dec sub-paise), and `ExactRate` (`INTEGER × 100` basis points) on SQLite match PostgreSQL `NUMERIC` totals to the exact paise and reject binary `float` arithmetic.
+- **5-Step First-Time Setup Wizard & Recovery Guard**: Fresh desktop setups initialize store settings (zero fake defaults, GST off by default), admin account, and single-use `SR-XXXX-...` recovery code cleanly; missing or corrupted initialized production DBs refuse silent overwrite and boot to **Database Recovery Required**.
+- **Windows DPAPI & Offline Account Recovery**: Separate per-environment JWT secrets stored via Electron `safeStorage` (fail-closed if unavailable), single-use rate-limited recovery code reset, and `token_version` session revocation.
+- **Isolated Demo Mode (`smartretail_demo.db`)**: Completely separate AppData folder/database/keys with a persistent amber **Demo Mode** banner (`demo-admin@smartretail.example` / `DemoAdmin!2026`).
+- **Online Backups & Exclusive Staged Atomic Restore**: SQLite Online Backup snapshots with SHA-256 checksums, automatic daily catch-up backups, optional external USB folder mirroring, and maintenance-mode atomic restore with pre-restore safety snapshots.
 
 ## Quick Start
 
@@ -49,11 +56,11 @@ npm --prefix desktop install
 powershell -ExecutionPolicy Bypass -File scripts\dev-desktop.ps1
 ```
 
-Build the Windows NSIS x64 preview installer (`SmartRetail-Setup-0.1.0.exe`):
+Build the Windows NSIS x64 installer (`SmartRetail-Setup-0.2.1.exe`):
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 ```
-See [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md) for isolated `.venv-pack` setup and runtime configuration (`%LOCALAPPDATA%\SmartRetail\app\config\runtime.env`).
+See [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md), [docs/FIRST_TIME_SETUP_GUIDE.md](docs/FIRST_TIME_SETUP_GUIDE.md), and [docs/BACKUP_RESTORE_GUIDE.md](docs/BACKUP_RESTORE_GUIDE.md).
 
 ### 2. Backend Web Dev (`backend/`)
 ```powershell
@@ -94,25 +101,26 @@ npm --prefix desktop test
 
 ## Current Limitations
 
-- **Offline Billing & SQLite Storage Deferred to Day 5**: Packaged desktop builds intentionally bundle zero credentials or `.env` files (no development Supabase credentials configured) and display a **Database Setup Required** screen until `DATABASE_URL` is provided; embedded local SQLite persistence (`BEGIN IMMEDIATE`, WAL recovery, integer-paise precision) is scheduled for Day 5 ([docs/OFFLINE_MIGRATION_PLAN.md](docs/OFFLINE_MIGRATION_PLAN.md)).
-- **Unsigned Preview Installer & Remaining Manual Desktop Verification Pending**: Manual NSIS installation (`SmartRetail-Setup-0.1.0.exe`), offline startup, single-instance lock, graceful backend shutdown, native Windows chrome/menu/branding, and the **Database Setup Required** React screen are verified; authenticated end-to-end desktop billing/POS/print flows remain **Pending** Day 5 database integration and manual confirmation (Windows SmartScreen warning is expected until Authenticode code signing is added).
+- **Unsigned Installer & Pending Manual `0.2.1` Desktop Walkthrough**: Offline SQLite persistence, Setup Wizard/Scenario A, Demo Mode switching (`0.2.1` CSP/reload fix), backup verification/restore, and live Electron E2E runs are verified in automated suites; manual interactive confirmation of `SmartRetail-Setup-0.2.1.exe` (`Launch Isolated Demo Mode` + Real Store Setup + restart persistence) remains **Pending** before `main` merge (Windows SmartScreen warning is expected until Authenticode signing is configured).
 - **Physical Printer & USB Scanner Hardware Testing Pending**: Native Windows printing and Code 128 label sheets (`80mm`/`58mm`/`40×25mm`/`50×25mm`/`A4`) and physical USB HID scanner calibration remain **Pending** physical shop hardware verification.
 - **ML Training Postponed**: Legacy simulated AI heuristics were replaced by database-backed **Business Insights** (`BusinessInsightsPage`); ML forecasting remains intentionally deferred until sufficient genuine counter transaction history is collected.
 - **Statutory GST Compliance**: Configurable HSN, inclusive/exclusive, and CGST/SGST/IGST invoice utilities are provided for shop billing convenience without claiming statutory GST/GSTR legal certification.
-- **Separate Dev & Production Databases Required**: Development currently points at the configured Supabase project; provision a dedicated production database separate from development/staging before live Janta Creation counter deployment.
-- **Partial JSON Backup Limitation**: The pre-migration Day 2 JSON snapshot covers category, product, and sale header records for isolated recovery testing (`1`/`6`/`32`/`128` rows), but excludes `sale_items` (`297`), `stock_movements` (`29`), and user credentials; enable automated Supabase backups / `pg_dump` for production disaster recovery.
-- **Demo/Test Isolation Boundaries**: `sales` (`isDemo`, `LEGACY_DEMO`) support `excludeDemo=true` exclusion across dashboards, Business Insights, transaction history, returns, and sales exports for reporting and future ML training, whereas **test purchases and inventory adjustments are not isolated from live inventory** (`suppliers`, `purchases`, and `POST /api/inventory/adjust` mutate live shelf stock and Weighted Average Cost directly).
+- **Separate Web Production Database & PostgreSQL Migration Policy**: Packaged desktop builds are fully offline SQLite; existing web/Supabase deployments require provisioning a dedicated production database and running `alembic upgrade head` intentionally during maintenance.
+- **Test Purchases vs. Real Shop Data**: In the web database, `sales` support `excludeDemo=true` exclusion whereas test purchases and inventory adjustments mutate live inventory directly; on Desktop `0.2.0`, use **Isolated Demo Mode** (`smartretail_demo.db`) for practice so real shop stock and WAC remain untouched.
 - **Gross Profit vs. Net Operating Profit**: Analytics compute return-adjusted gross profit (`net pre-tax revenue - historical COGS`) rather than accounting for rent, staff payroll, or utilities.
 
 ## Documentation
-- [docs/DAY4.md](docs/DAY4.md) — Day 4 Windows desktop architecture summary, Business Insights, and deferred Day 5 scope.
+- [docs/DAY5.md](docs/DAY5.md) & [docs/DAY5_TEST_REPORT.md](docs/DAY5_TEST_REPORT.md) — Day 5 offline retail architecture summary and verification results.
+- [docs/SQLITE_ARCHITECTURE.md](docs/SQLITE_ARCHITECTURE.md) — SQLite WAL mode, `BEGIN IMMEDIATE` concurrency, migration `0005`, and DB integrity guards.
+- [docs/FINANCIAL_PRECISION.md](docs/FINANCIAL_PRECISION.md) — Integer minor-unit precision, 4-decimal WAC costing policy, and PostgreSQL/SQLite parity.
+- [docs/FIRST_TIME_SETUP_GUIDE.md](docs/FIRST_TIME_SETUP_GUIDE.md) — 5-step Setup Wizard, single-use recovery code reset, and Demo Mode switching.
+- [docs/BACKUP_RESTORE_GUIDE.md](docs/BACKUP_RESTORE_GUIDE.md) — Online Backup API snapshots, SHA-256 verification, and staged atomic restore.
+- [docs/DAY4.md](docs/DAY4.md) & [docs/DAY4_TEST_REPORT.md](docs/DAY4_TEST_REPORT.md) — Day 4 Electron desktop shell architecture and preview verification.
 - [docs/DESKTOP_ARCHITECTURE.md](docs/DESKTOP_ARCHITECTURE.md) — Three-process Electron security model, loopback mutual auth, AppData separation, and isolated printing.
-- [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md) — Reproducible PyInstaller (`backend/.venv-pack`) + NSIS build guide.
-- [docs/OFFLINE_MIGRATION_PLAN.md](docs/OFFLINE_MIGRATION_PLAN.md) — Day 5 offline SQLite blueprint (locking, WAC, paise precision, WAL backups).
-- [docs/DAY4_TEST_REPORT.md](docs/DAY4_TEST_REPORT.md) — Observed Day 4 automated tests, compiled `.exe` smoke results, and pending manual desktop verification.
+- [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md) — Reproducible PyInstaller (`backend/.venv-pack`) + NSIS build guide (`0.2.0`).
 - [docs/DAY3.md](docs/DAY3.md) & [docs/DAY3_TEST_REPORT.md](docs/DAY3_TEST_REPORT.md) — Day 3 Janta Creation retail operations implementation and verification results.
-- [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — Full PostgreSQL schema (`0001`–`0004`), constraints, and RLS lockdown.
-- [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — FastAPI REST endpoints through Day 3.
+- [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — Full relational schema (`0001`–`0005`), constraints, and dual-dialect support.
+- [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — FastAPI REST endpoints through Day 5.
 - [docs/BARCODE_GUIDE.md](docs/BARCODE_GUIDE.md) — Internal Code 128 generation, label printing (`40×25 mm`, `50×25 mm`, `A4`), and USB scanner POS shortcuts.
 - [docs/RETAIL_WORKFLOW.md](docs/RETAIL_WORKFLOW.md) — Daily Janta Creation store operations SOP and GST billing disclaimer.
 - [docs/DAY2.md](docs/DAY2.md) & [docs/DAY2_TEST_REPORT.md](docs/DAY2_TEST_REPORT.md) — Day 2 integration documentation.

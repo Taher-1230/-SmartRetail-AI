@@ -17,6 +17,7 @@ from app.schemas.insights import (
     StockAlertItemRead,
 )
 from app.services import dashboard_service
+from app.utils.money import raw_money_expr, raw_sum_money, sum_money_to_decimal
 
 
 def _window_days(range_key: str) -> int:
@@ -30,6 +31,7 @@ def get_business_insights(
     exclude_demo: bool = True,
     include_profit: bool = True,
 ) -> BusinessInsightsRead:
+    dialect = db.get_bind().dialect.name
     start_dt, _ = dashboard_service._cutoff_for_range(range_key)  # noqa: SLF001
     window_days = _window_days(range_key)
 
@@ -108,10 +110,14 @@ def get_business_insights(
             low_stock_products.append(item)
 
     # Aggregate net units sold and revenue per product within selected window
+    item_net_expr = func.coalesce(
+        raw_money_expr(SaleItem.taxable_value, dialect),
+        raw_money_expr(SaleItem.line_total, dialect) - raw_money_expr(SaleItem.tax_amount, dialect),
+    )
     sold_stmt = select(
         SaleItem.product_id,
         func.coalesce(func.sum(SaleItem.quantity), 0),
-        func.coalesce(func.sum(func.coalesce(SaleItem.taxable_value, SaleItem.line_total - SaleItem.tax_amount)), 0),
+        raw_sum_money(item_net_expr, dialect),
     ).join(Sale, SaleItem.sale_id == Sale.id)
     if exclude_demo:
         sold_stmt = sold_stmt.where(Sale.is_demo.is_(False), Sale.bill_type != "LEGACY_DEMO")
@@ -121,16 +127,16 @@ def get_business_insights(
 
     units_map: dict[str, int] = defaultdict(int)
     rev_map: dict[str, Decimal] = defaultdict(lambda: Decimal("0.00"))
-    for pid, qty, rev in db.execute(sold_stmt).all():
+    for pid, qty, rev_raw in db.execute(sold_stmt).all():
         key = str(pid)
         units_map[key] += int(qty or 0)
-        rev_map[key] += Decimal(str(rev or 0))
+        rev_map[key] += sum_money_to_decimal(dialect, rev_raw)
 
     ret_stmt = (
         select(
             ReturnItem.product_id,
             func.coalesce(func.sum(ReturnItem.quantity), 0),
-            func.coalesce(func.sum(ReturnItem.net_refund_amount), 0),
+            raw_sum_money(ReturnItem.net_refund_amount, dialect),
         )
         .join(SalesReturn, ReturnItem.return_id == SalesReturn.id)
         .join(Sale, SalesReturn.sale_id == Sale.id)
@@ -141,10 +147,10 @@ def get_business_insights(
         ret_stmt = ret_stmt.where(SalesReturn.created_at >= start_dt)
     ret_stmt = ret_stmt.group_by(ReturnItem.product_id)
 
-    for pid, qty_ret, rev_ret in db.execute(ret_stmt).all():
+    for pid, qty_ret, rev_ret_raw in db.execute(ret_stmt).all():
         key = str(pid)
         units_map[key] = max(0, units_map[key] - int(qty_ret or 0))
-        rev_map[key] = max(Decimal("0.00"), rev_map[key] - Decimal(str(rev_ret or 0)))
+        rev_map[key] = max(Decimal("0.00"), rev_map[key] - sum_money_to_decimal(dialect, rev_ret_raw))
 
     # Slow-moving products: surfaced ONLY when sufficient sales history exists
     slow_moving: list[SlowMovingProductRead] = []

@@ -8,7 +8,6 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
-    Numeric,
     String,
     Text,
     Uuid,
@@ -16,6 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.utils.money import ExactMoney, ExactRate
 
 
 def utcnow() -> datetime:
@@ -69,21 +69,33 @@ class Sale(Base):
     bill_type: Mapped[str] = mapped_column(String(20), nullable=False, default="RETAIL_BILL")
     discount_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="AMOUNT")
     extra_discount_input: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+        ExactMoney(), nullable=False, default=Decimal("0.00")
     )
-    subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    discount_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    taxable_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
-    tax_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    cgst_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    sgst_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    igst_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    subtotal: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    discount_total: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    taxable_amount: Mapped[Decimal | None] = mapped_column(ExactMoney(), nullable=True)
+    tax_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    cgst_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    sgst_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    igst_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
     tax_supply_type: Mapped[str] = mapped_column(String(16), nullable=False, default="INTRA_STATE")
-    tax_pricing_mode_snapshot: Mapped[str] = mapped_column(String(16), nullable=False, default="EXCLUSIVE")
-    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    gross_profit: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    cash_received: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
-    change_returned: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    tax_pricing_mode_snapshot: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="EXCLUSIVE"
+    )
+    total_amount: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    gross_profit: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    cash_received: Mapped[Decimal | None] = mapped_column(ExactMoney(), nullable=True)
+    change_returned: Mapped[Decimal | None] = mapped_column(ExactMoney(), nullable=True)
 
     # Immutable store snapshot (left NULL on pre-Day 3 legacy/demo transactions)
     store_name_snapshot: Mapped[str | None] = mapped_column(String(150), nullable=True)
@@ -117,7 +129,9 @@ class SaleItem(Base):
         CheckConstraint("unit_selling_price > 0", name="ck_sale_items_price_positive"),
         CheckConstraint("discount_amount >= 0", name="ck_sale_items_discount_non_negative"),
         CheckConstraint("line_total >= 0", name="ck_sale_items_line_total_non_negative"),
-        CheckConstraint("extra_discount_allocated >= 0", name="ck_sale_items_extra_disc_non_negative"),
+        CheckConstraint(
+            "extra_discount_allocated >= 0", name="ck_sale_items_extra_disc_non_negative"
+        ),
         CheckConstraint("tax_amount >= 0", name="ck_sale_items_tax_non_negative"),
         CheckConstraint("cgst_amount >= 0", name="ck_sale_items_cgst_non_negative"),
         CheckConstraint("sgst_amount >= 0", name="ck_sale_items_sgst_non_negative"),
@@ -143,22 +157,30 @@ class SaleItem(Base):
     category_name_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
     hsn_code_snapshot: Mapped[str | None] = mapped_column(String(16), nullable=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
-    unit_purchase_cost: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    unit_selling_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    unit_purchase_cost: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    unit_selling_price: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     discount_amount: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+        ExactMoney(), nullable=False, default=Decimal("0.00")
     )
     extra_discount_allocated: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+        ExactMoney(), nullable=False, default=Decimal("0.00")
     )
-    tax_rate_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    tax_rate_snapshot: Mapped[Decimal | None] = mapped_column(ExactRate(), nullable=True)
     tax_mode_snapshot: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    taxable_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
-    tax_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    cgst_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    sgst_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    igst_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    line_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    taxable_value: Mapped[Decimal | None] = mapped_column(ExactMoney(), nullable=True)
+    tax_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    cgst_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    sgst_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    igst_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    line_total: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
 
     sale = relationship("Sale", back_populates="items")
     product = relationship("Product", back_populates="sale_items")

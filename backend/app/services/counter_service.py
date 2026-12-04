@@ -1,5 +1,5 @@
 """Concurrency-safe sequential document numbering & internal barcode allocation."""
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -11,12 +11,18 @@ from app.models.sale import Sale
 
 
 def _next_counter_value(db: Session, counter_key: str, initial_seed: int = 0) -> int:
-    """Atomically increment and lock a named sequence counter across PostgreSQL and SQLite."""
+    """Atomically increment and lock a named sequence counter across PostgreSQL and SQLite.
+
+    Must execute inside an active transaction:
+    - PostgreSQL: UPSERT + SELECT ... FOR UPDATE with populate_existing=True.
+    - SQLite: runs inside BEGIN IMMEDIATE write transaction, guaranteeing exclusive writer lock.
+    """
     dialect = db.get_bind().dialect.name
+    now = datetime.now(timezone.utc)
     if dialect == "postgresql":
         stmt = (
             pg_insert(DocumentCounter)
-            .values(counter_key=counter_key, last_value=initial_seed)
+            .values(counter_key=counter_key, last_value=initial_seed, updated_at=now)
             .on_conflict_do_nothing(index_elements=["counter_key"])
         )
         db.execute(stmt)
@@ -29,15 +35,20 @@ def _next_counter_value(db: Session, counter_key: str, initial_seed: int = 0) ->
         row = db.scalar(lock_stmt)
         assert row is not None
     else:
-        row = db.get(DocumentCounter, counter_key)
+        row = db.get(DocumentCounter, counter_key, populate_existing=True)
         if row is None:
-            row = DocumentCounter(counter_key=counter_key, last_value=initial_seed)
+            row = DocumentCounter(
+                counter_key=counter_key,
+                last_value=initial_seed,
+                updated_at=now,
+            )
             db.add(row)
             db.flush()
 
     if row.last_value < initial_seed:
         row.last_value = initial_seed
     row.last_value += 1
+    row.updated_at = now
     db.flush()
     return row.last_value
 
@@ -98,21 +109,21 @@ def next_dated_document_ref(
     column_attr,
     now: datetime,
 ) -> str:
-    """Thread-safe sequential generator for POs (PUR-YYYYMMDD-NNNN) and Returns (RET-YYYYMMDD-NNNN)."""
+    """Generate sequential daily references such as PUR-YYYYMMDD-NNNN or RET-YYYYMMDD-NNNN."""
     date_part = now.strftime("%Y%m%d")
     full_prefix = f"{prefix}-{date_part}-"
     counter_key = f"DOC:{full_prefix}"
 
     existing = db.scalars(select(column_attr).where(column_attr.like(f"{full_prefix}%"))).all()
     seed_floor = 0
-    for code in existing:
-        tail = str(code)[len(full_prefix) :]
+    for ref in existing:
+        tail = str(ref)[len(full_prefix) :]
         if tail.isdigit():
             seed_floor = max(seed_floor, int(tail))
 
     seq = _next_counter_value(db, counter_key, initial_seed=seed_floor)
     candidate = f"{full_prefix}{seq:04d}"
-    while db.scalar(select(model_cls.id).where(column_attr == candidate)) is not None:
+    while db.scalar(select(model_cls.id).where(column_attr == candidate)) is not None:  # type: ignore[attr-defined]
         seq = _next_counter_value(db, counter_key, initial_seed=seq)
         candidate = f"{full_prefix}{seq:04d}"
     return candidate

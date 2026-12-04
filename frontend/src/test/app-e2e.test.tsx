@@ -657,5 +657,377 @@ describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () 
     render(<App />)
     expect(await screen.findByText(/database setup required/i)).toBeInTheDocument()
     expect(screen.getByText(/SmartRetail\\app/i)).toBeInTheDocument()
+    delete window.smartretailDesktop
+  })
+
+  it('renders 5-step Offline Store Setup Wizard when DesktopGate detects needs_setup', async () => {
+    window.smartretailDesktop = {
+      isDesktop: true,
+      getRuntimeInfo: vi.fn().mockResolvedValue({
+        isDesktop: true,
+        appName: 'SmartRetail',
+        appVersion: '0.2.0',
+        isPackaged: true,
+        platform: 'win32',
+        arch: 'x64',
+        activeEnvironment: 'production',
+        apiOrigin: 'http://127.0.0.1:59002',
+        backendStatus: {
+          phase: 'ready',
+          databaseStatus: 'needs_setup',
+          activeEnvironment: 'production',
+          port: 59002,
+          apiOrigin: 'http://127.0.0.1:59002',
+          errorMessage: null,
+          logs: [],
+        },
+        dataDirectories: {
+          bucket: 'app',
+          root: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app',
+          data: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\data',
+          logs: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\logs',
+          backups: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\backups',
+          exports: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\exports',
+        },
+        preferences: {
+          defaultReceiptPrinter: null,
+          defaultBarcodePrinter: null,
+          silentPrintEnabled: false,
+        },
+      }),
+      onBackendStatus: () => () => {},
+    }
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      jsonResponse({
+        mode: 'desktop',
+        activeEnvironment: 'production',
+        databaseDialect: 'sqlite',
+        databaseStatus: 'needs_setup',
+        setupCompleted: false,
+        hasAdmin: false,
+        recoveryEnabled: true,
+        recoverableBackups: [],
+      }),
+    )
+
+    try {
+      render(<App />)
+      expect(await screen.findByText(/smartretail offline store setup/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /set up real store/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /explore demo mode first/i })).toBeInTheDocument()
+    } finally {
+      delete window.smartretailDesktop
+    }
+  })
+
+  it('renders Database Recovery Screen instead of silent empty DB when recovery_required', async () => {
+    window.smartretailDesktop = {
+      isDesktop: true,
+      getRuntimeInfo: vi.fn().mockResolvedValue({
+        isDesktop: true,
+        appName: 'SmartRetail',
+        appVersion: '0.2.0',
+        isPackaged: true,
+        platform: 'win32',
+        arch: 'x64',
+        activeEnvironment: 'production',
+        apiOrigin: 'http://127.0.0.1:59003',
+        backendStatus: {
+          phase: 'ready',
+          databaseStatus: 'recovery_required',
+          activeEnvironment: 'production',
+          port: 59003,
+          apiOrigin: 'http://127.0.0.1:59003',
+          errorMessage: null,
+          logs: [],
+        },
+        dataDirectories: {
+          bucket: 'app',
+          root: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app',
+          data: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\data',
+          logs: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\logs',
+          backups: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\backups',
+          exports: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\exports',
+        },
+        preferences: {
+          defaultReceiptPrinter: null,
+          defaultBarcodePrinter: null,
+          silentPrintEnabled: false,
+        },
+      }),
+      onBackendStatus: () => () => {},
+    }
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      jsonResponse({
+        mode: 'desktop',
+        activeEnvironment: 'production',
+        databaseDialect: 'sqlite',
+        databaseStatus: 'recovery_required',
+        setupCompleted: true,
+        hasAdmin: true,
+        errorCode: 'MISSING_INITIALIZED_DATABASE',
+        message: 'Previously initialized SQLite database is missing.',
+        recoveryEnabled: true,
+        recoverableBackups: [
+          {
+            backupId: 'b1',
+            filename: 'smartretail_production_20261204_100000_MANUAL.db',
+            filePath: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\backups\\b1.db',
+            createdAt: '2026-12-04T10:00:00Z',
+            triggerType: 'MANUAL',
+            environment: 'production',
+            schemaVersion: '0005_day5_sqlite_and_offline_ops',
+            sha256: 'abc',
+            sizeBytes: 65536,
+            checksumValid: true,
+          },
+        ],
+      }),
+    )
+
+    try {
+      render(<App />)
+      expect(await screen.findByText(/database recovery required/i)).toBeInTheDocument()
+      expect(screen.getByText(/MISSING_INITIALIZED_DATABASE/i)).toBeInTheDocument()
+      expect(screen.getByText(/smartretail_production_20261204_100000_MANUAL\.db/i)).toBeInTheDocument()
+    } finally {
+      delete window.smartretailDesktop
+    }
+  })
+
+  it('switches from Setup Wizard into Isolated Demo Mode, displays Demo Login & banner, and surfaces switch failures cleanly', async () => {
+    const user = userEvent.setup()
+    let activeEnv: 'production' | 'demo' = 'production'
+    let loggedIn = false
+    let currentPort = 59101
+
+    const makeRuntimeInfo = () => ({
+      isDesktop: true as const,
+      appName: 'SmartRetail',
+      appVersion: '0.2.1',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      activeEnvironment: activeEnv,
+      apiOrigin: `http://127.0.0.1:${currentPort}`,
+      backendStatus: {
+        phase: 'ready' as const,
+        databaseStatus: activeEnv === 'demo' ? ('connected' as const) : ('needs_setup' as const),
+        activeEnvironment: activeEnv,
+        port: currentPort,
+        apiOrigin: `http://127.0.0.1:${currentPort}`,
+        errorMessage: null,
+        logs: [],
+      },
+      dataDirectories: {
+        bucket: 'app' as const,
+        root: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app',
+        data: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\data',
+        logs: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\logs',
+        backups: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\backups',
+        exports: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\exports',
+      },
+      preferences: {
+        defaultReceiptPrinter: null,
+        defaultBarcodePrinter: null,
+        silentPrintEnabled: false,
+      },
+    })
+
+    const switchEnvironmentMock = vi.fn(async (target: 'production' | 'demo') => {
+      activeEnv = target
+      loggedIn = false
+      currentPort = target === 'demo' ? 59202 : 59303
+      return makeRuntimeInfo().backendStatus
+    })
+    const reloadWindowMock = vi.fn().mockResolvedValue(false)
+
+    window.smartretailDesktop = {
+      isDesktop: true,
+      getRuntimeInfo: vi.fn(async () => makeRuntimeInfo()),
+      switchEnvironment: switchEnvironmentMock,
+      reloadWindow: reloadWindowMock,
+      onBackendStatus: () => () => {},
+    }
+
+    const demoUser = {
+      id: 'demo-usr-1',
+      name: 'Demo Owner',
+      email: 'demo-admin@smartretail.example',
+      role: 'admin' as const,
+      isActive: true,
+      isDemo: true,
+      createdAt: '2026-12-04T00:00:00Z',
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/system/status')) {
+        expect(url).toContain(`127.0.0.1:${currentPort}`)
+        return jsonResponse({
+          mode: 'desktop',
+          activeEnvironment: activeEnv,
+          databaseDialect: 'sqlite',
+          databaseStatus: activeEnv === 'demo' ? 'ready' : 'needs_setup',
+          setupCompleted: activeEnv === 'demo',
+          hasAdmin: activeEnv === 'demo',
+          recoveryEnabled: true,
+          recoverableBackups: [],
+        })
+      }
+      if (url.endsWith('/api/auth/me')) {
+        return loggedIn
+          ? jsonResponse(demoUser)
+          : jsonResponse({ detail: 'Not authenticated', code: 'UNAUTHORIZED' }, 401)
+      }
+      if (url.endsWith('/api/auth/login') && init?.method === 'POST') {
+        loggedIn = true
+        return jsonResponse({ user: demoUser, tokenType: 'bearer' })
+      }
+      if (url.endsWith('/api/categories')) return jsonResponse([])
+      if (url.endsWith('/api/inventory')) {
+        return jsonResponse({
+          items: [],
+          summary: {
+            totalUnits: 0,
+            costValue: 0,
+            retailValue: 0,
+            lowStockCount: 0,
+            outOfStockCount: 0,
+            healthyStockCount: 0,
+          },
+        })
+      }
+      if (url.includes('/api/inventory/movements')) return jsonResponse([])
+      if (url.includes('/api/sales')) return jsonResponse({ items: [], total: 0 })
+      if (url.endsWith('/api/store-settings')) {
+        return jsonResponse({
+          storeName: 'Janta Creation (Demo Store)',
+          ownerName: 'Demo Owner',
+          address: '',
+          cityStatePin: '',
+          phone: '',
+          email: '',
+          isGstRegistered: false,
+          gstin: null,
+          storeStateCode: '',
+          invoicePrefix: 'DM',
+          currencyCode: 'INR',
+          currencySymbol: '₹',
+          taxPricingMode: 'EXCLUSIVE',
+          defaultTaxRate: 0,
+          defaultPrinterFormat: '80MM',
+          defaultReorderThreshold: 5,
+          invoiceFooter: '',
+          returnPolicy: '',
+        })
+      }
+      if (url.includes('/api/dashboard/summary')) {
+        return jsonResponse({
+          totalRevenue: 0,
+          grossProfit: 0,
+          profitMarginPercent: 0,
+          totalTransactions: 0,
+          averageOrderValue: 0,
+          lowStockCount: 0,
+          outOfStockCount: 0,
+        })
+      }
+      if (url.includes('/api/dashboard')) return jsonResponse([])
+      return jsonResponse({ detail: 'Not found', code: 'NOT_FOUND' }, 404)
+    })
+
+    try {
+      render(<App />)
+      const demoBtn = await screen.findByRole('button', { name: /explore demo mode first/i })
+      await user.click(demoBtn)
+
+      expect(switchEnvironmentMock).toHaveBeenCalledWith('demo')
+      expect(reloadWindowMock).toHaveBeenCalled()
+      expect(await screen.findByText(/demo-admin@smartretail\.example/i)).toBeInTheDocument()
+
+      await user.type(screen.getByLabelText(/email address/i), 'demo-admin@smartretail.example')
+      await user.type(screen.getByLabelText(/password/i), 'DemoAdmin!2026')
+      await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+      expect(await screen.findByText(/demo mode — isolated sample database/i)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /switch to real store/i }))
+      expect(switchEnvironmentMock).toHaveBeenCalledWith('production')
+    } finally {
+      delete window.smartretailDesktop
+    }
+  })
+
+  it('surfaces actionable error & retry controls if environment switch fails instead of hanging on Setup Step 1', async () => {
+    const user = userEvent.setup()
+    window.smartretailDesktop = {
+      isDesktop: true,
+      getRuntimeInfo: vi.fn().mockResolvedValue({
+        isDesktop: true,
+        appName: 'SmartRetail',
+        appVersion: '0.2.1',
+        isPackaged: true,
+        platform: 'win32',
+        arch: 'x64',
+        activeEnvironment: 'production',
+        apiOrigin: 'http://127.0.0.1:59401',
+        backendStatus: {
+          phase: 'ready',
+          databaseStatus: 'needs_setup',
+          activeEnvironment: 'production',
+          port: 59401,
+          apiOrigin: 'http://127.0.0.1:59401',
+          errorMessage: null,
+          logs: [],
+        },
+        dataDirectories: {
+          bucket: 'app',
+          root: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app',
+          data: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\data',
+          logs: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\logs',
+          backups: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\backups',
+          exports: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\exports',
+        },
+        preferences: {
+          defaultReceiptPrinter: null,
+          defaultBarcodePrinter: null,
+          silentPrintEnabled: false,
+        },
+      }),
+      switchEnvironment: vi.fn().mockResolvedValue({
+        phase: 'error',
+        databaseStatus: 'unreachable',
+        activeEnvironment: 'demo',
+        port: 59402,
+        apiOrigin: 'http://127.0.0.1:59402',
+        errorMessage: 'Simulated demo startup failure.',
+        logs: [],
+      }),
+      onBackendStatus: () => () => {},
+    }
+
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      jsonResponse({
+        mode: 'desktop',
+        activeEnvironment: 'production',
+        databaseDialect: 'sqlite',
+        databaseStatus: 'needs_setup',
+        setupCompleted: false,
+        hasAdmin: false,
+        recoveryEnabled: true,
+        recoverableBackups: [],
+      }),
+    )
+
+    try {
+      render(<App />)
+      await user.click(await screen.findByRole('button', { name: /explore demo mode first/i }))
+      expect(await screen.findByText(/simulated demo startup failure\./i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /restart local backend/i })).toBeInTheDocument()
+    } finally {
+      delete window.smartretailDesktop
+    }
   })
 })

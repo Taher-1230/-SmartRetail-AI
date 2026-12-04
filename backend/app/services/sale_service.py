@@ -7,6 +7,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.database import run_in_write_transaction
+from app.dependencies.auth import revalidate_actor
 from app.models.product import Product
 from app.models.sale import Sale, SaleItem
 from app.models.stock_movement import StockMovement
@@ -14,7 +16,9 @@ from app.models.user import User
 from app.schemas.sale import SaleCreateRequest, SaleItemRead, SaleRead
 from app.services import counter_service, store_setting_service
 from app.utils.errors import ApiError
-from app.utils.tax import TaxLineInput, compute_sale_totals, q2
+from app.utils.money import q2
+from app.utils.security import TokenClaims
+from app.utils.tax import TaxLineInput, compute_sale_totals
 
 
 def to_sale_read(sale: Sale, *, include_profit: bool = True) -> SaleRead:
@@ -86,20 +90,12 @@ def to_sale_read(sale: Sale, *, include_profit: bool = True) -> SaleRead:
 def create_sale_checkout(
     db: Session,
     payload: SaleCreateRequest,
-    cashier: User,
+    cashier: User | None = None,
     *,
+    claims: TokenClaims | None = None,
     header_idempotency_key: str | None = None,
 ) -> SaleRead:
     idempotency_key = (header_idempotency_key or payload.idempotency_key or "").strip() or None
-
-    if idempotency_key is not None:
-        existing_sale = db.scalar(
-            select(Sale)
-            .options(joinedload(Sale.items), joinedload(Sale.cashier))
-            .where(Sale.idempotency_key == idempotency_key)
-        )
-        if existing_sale is not None:
-            return to_sale_read(existing_sale)
 
     requested_by_product: dict[uuid.UUID, tuple[int, Decimal]] = {}
     for item in payload.items:
@@ -114,8 +110,20 @@ def create_sale_checkout(
 
     sorted_product_ids = sorted(requested_by_product.keys(), key=str)
 
-    try:
-        store = store_setting_service.get_or_create_store_setting(db)
+    def _op(tx_db: Session) -> tuple[uuid.UUID, bool]:
+        actor = revalidate_actor(tx_db, claims=claims, actor=cashier, require_admin=False)
+        include_profit = actor.role == "admin"
+
+        if idempotency_key is not None:
+            existing_sale = tx_db.scalar(
+                select(Sale)
+                .options(joinedload(Sale.items), joinedload(Sale.cashier))
+                .where(Sale.idempotency_key == idempotency_key)
+            )
+            if existing_sale is not None:
+                return existing_sale.id, include_profit
+
+        store = store_setting_service.get_or_create_store_setting(tx_db)
 
         stmt = (
             select(Product)
@@ -124,10 +132,10 @@ def create_sale_checkout(
             .order_by(Product.id)
             .execution_options(populate_existing=True)
         )
-        if db.get_bind().dialect.name == "postgresql":
+        if tx_db.get_bind().dialect.name == "postgresql":
             stmt = stmt.with_for_update(of=Product)
 
-        locked_products = db.scalars(stmt).all()
+        locked_products = tx_db.scalars(stmt).all()
         product_map = {prod.id: prod for prod in locked_products}
 
         if len(product_map) != len(sorted_product_ids):
@@ -232,13 +240,13 @@ def create_sale_checkout(
             movement_records.append((product, prev_stock, -qty, new_stock))
 
         now = datetime.now(timezone.utc)
-        invoice_number = counter_service.next_invoice_number(db, store.invoice_prefix, now)
-        is_demo_flag = bool(payload.is_demo and cashier.role == "admin")
+        invoice_number = counter_service.next_invoice_number(tx_db, store.invoice_prefix, now)
+        is_demo_flag = bool(payload.is_demo and actor.role == "admin")
 
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idempotency_key,
-            cashier_id=cashier.id,
+            cashier_id=actor.id,
             customer_name=payload.customer_name,
             customer_phone=payload.customer_phone,
             payment_method=payload.payment_method,
@@ -274,14 +282,14 @@ def create_sale_checkout(
             created_at=now,
             items=sale_items,
         )
-        db.add(sale)
-        db.flush()
+        tx_db.add(sale)
+        tx_db.flush()
 
         for product, prev_stock, qty_change, new_stock in movement_records:
-            db.add(
+            tx_db.add(
                 StockMovement(
                     product_id=product.id,
-                    actor_id=cashier.id,
+                    actor_id=actor.id,
                     sale_id=sale.id,
                     movement_type="SALE",
                     previous_quantity=prev_stock,
@@ -293,12 +301,11 @@ def create_sale_checkout(
                 )
             )
 
-        db.commit()
-    except ApiError:
-        db.rollback()
-        raise
+        return sale.id, include_profit
+
+    try:
+        sale_id, include_profit = run_in_write_transaction(db, _op)
     except IntegrityError as exc:
-        db.rollback()
         if idempotency_key is not None:
             existing_sale = db.scalar(
                 select(Sale)
@@ -306,19 +313,17 @@ def create_sale_checkout(
                 .where(Sale.idempotency_key == idempotency_key)
             )
             if existing_sale is not None:
-                return to_sale_read(existing_sale, include_profit=cashier.role == "admin")
+                role = claims.role if claims is not None else (cashier.role if cashier is not None else "employee")
+                return to_sale_read(existing_sale, include_profit=role == "admin")
         raise ApiError(409, "Checkout could not be completed due to a data conflict.", "CHECKOUT_CONFLICT") from exc
-    except Exception:
-        db.rollback()
-        raise
 
     created = db.scalar(
         select(Sale)
         .options(joinedload(Sale.items), joinedload(Sale.cashier))
-        .where(Sale.id == sale.id)
+        .where(Sale.id == sale_id)
     )
     assert created is not None
-    return to_sale_read(created, include_profit=cashier.role == "admin")
+    return to_sale_read(created, include_profit=include_profit)
 
 
 def _range_cutoff(range_key: str) -> datetime | None:

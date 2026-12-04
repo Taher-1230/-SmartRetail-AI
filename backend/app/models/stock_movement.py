@@ -2,10 +2,11 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Uuid
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.utils.money import ExactMoney
 
 
 def utcnow() -> datetime:
@@ -59,7 +60,7 @@ class StockMovement(Base):
     previous_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     quantity_change: Mapped[int] = mapped_column(Integer, nullable=False)
     new_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
-    unit_cost_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    unit_cost_snapshot: Mapped[Decimal | None] = mapped_column(ExactMoney(), nullable=True)
     reason: Mapped[str] = mapped_column(String(255), nullable=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(

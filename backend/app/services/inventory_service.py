@@ -1,8 +1,11 @@
+import uuid
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.database import run_in_write_transaction
+from app.dependencies.auth import revalidate_actor
 from app.models.product import Product
 from app.models.stock_movement import StockMovement
 from app.models.user import User
@@ -16,6 +19,7 @@ from app.schemas.inventory import (
 from app.schemas.product import ProductRead
 from app.services.product_service import to_product_read
 from app.utils.errors import ApiError
+from app.utils.security import TokenClaims
 
 
 def get_inventory_overview(db: Session, *, include_cost: bool = True) -> InventoryOverviewResponse:
@@ -122,52 +126,69 @@ def list_movements(
 def adjust_stock(
     db: Session,
     payload: InventoryAdjustRequest,
-    actor: User,
+    actor: User | None = None,
+    *,
+    claims: TokenClaims | None = None,
 ) -> InventoryAdjustResponse:
-    stmt = (
-        select(Product)
-        .options(selectinload(Product.category))
-        .where(Product.id == payload.product_id)
-        .execution_options(populate_existing=True)
-    )
-    if db.get_bind().dialect.name == "postgresql":
-        stmt = stmt.with_for_update(of=Product)
+    def _op(tx_db: Session) -> tuple[uuid.UUID, uuid.UUID, bool]:
+        user = revalidate_actor(tx_db, claims=claims, actor=actor, require_admin=False)
+        include_cost = user.role == "admin"
 
-    product = db.scalar(stmt)
-    if product is None or not product.is_active:
-        raise ApiError(404, "Active product not found.", "PRODUCT_NOT_FOUND")
-
-    previous_qty = product.stock_quantity
-    new_qty = previous_qty + payload.quantity_change
-    if new_qty < 0:
-        raise ApiError(
-            409,
-            f"Adjustment rejected: stock cannot become negative (available: {previous_qty}).",
-            "NEGATIVE_STOCK",
+        stmt = (
+            select(Product)
+            .options(selectinload(Product.category))
+            .where(Product.id == payload.product_id)
+            .execution_options(populate_existing=True)
         )
+        if tx_db.get_bind().dialect.name == "postgresql":
+            stmt = stmt.with_for_update(of=Product)
 
-    movement_type = payload.movement_type or ("RESTOCK" if payload.quantity_change > 0 else "ADJUSTMENT")
-    product.stock_quantity = new_qty
+        product = tx_db.scalar(stmt)
+        if product is None or not product.is_active:
+            raise ApiError(404, "Active product not found.", "PRODUCT_NOT_FOUND")
 
-    movement = StockMovement(
-        product_id=product.id,
-        actor_id=actor.id,
-        sale_id=None,
-        movement_type=movement_type,
-        previous_quantity=previous_qty,
-        quantity_change=payload.quantity_change,
-        new_quantity=new_qty,
-        reason=payload.reason,
-        is_demo=False,
+        previous_qty = product.stock_quantity
+        new_qty = previous_qty + payload.quantity_change
+        if new_qty < 0:
+            raise ApiError(
+                409,
+                f"Adjustment rejected: stock cannot become negative (available: {previous_qty}).",
+                "NEGATIVE_STOCK",
+            )
+
+        movement_type = payload.movement_type or ("RESTOCK" if payload.quantity_change > 0 else "ADJUSTMENT")
+        product.stock_quantity = new_qty
+
+        movement = StockMovement(
+            product_id=product.id,
+            actor_id=user.id,
+            sale_id=None,
+            movement_type=movement_type,
+            previous_quantity=previous_qty,
+            quantity_change=payload.quantity_change,
+            new_quantity=new_qty,
+            reason=payload.reason,
+            is_demo=False,
+        )
+        tx_db.add(movement)
+        tx_db.flush()
+        return product.id, movement.id, include_cost
+
+    prod_id, mov_id, include_cost = run_in_write_transaction(db, _op)
+
+    refreshed_prod = db.scalar(
+        select(Product).options(joinedload(Product.category)).where(Product.id == prod_id)
     )
-    db.add(movement)
-    db.commit()
-    db.refresh(product)
-    db.refresh(movement)
-
-    movement.product = product
-    movement.actor = actor
+    refreshed_mov = db.scalar(
+        select(StockMovement)
+        .options(joinedload(StockMovement.product), joinedload(StockMovement.actor))
+        .where(StockMovement.id == mov_id)
+    )
+    assert refreshed_prod is not None and refreshed_mov is not None
+    mov_read = to_movement_read(refreshed_mov)
+    if not include_cost:
+        mov_read.unit_cost_snapshot = None
     return InventoryAdjustResponse(
-        adjustment=to_movement_read(movement),
-        product=to_product_read(product, include_cost=actor.role == "admin"),
+        product=to_product_read(refreshed_prod, include_cost=include_cost),
+        adjustment=mov_read,
     )

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies.auth import get_current_user, require_admin
+from app.dependencies.auth import get_current_claims, get_current_user, require_admin_claims
 from app.models.user import User
 from app.schemas.product import (
     BarcodeGenerateResponse,
@@ -14,6 +14,7 @@ from app.schemas.product import (
     ProductUpdateRequest,
 )
 from app.services import product_service
+from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/products", tags=["Products"])
 
@@ -42,10 +43,10 @@ def list_products(
 
 @router.post("/generate-barcode", response_model=BarcodeGenerateResponse)
 def generate_barcode(
-    _admin: User = Depends(require_admin),
+    claims: TokenClaims = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ) -> BarcodeGenerateResponse:
-    code = product_service.generate_unique_internal_barcode(db)
+    code = product_service.generate_unique_internal_barcode(db, claims=claims)
     return BarcodeGenerateResponse(barcode=code, barcode_source="INTERNAL")
 
 
@@ -72,31 +73,31 @@ def get_product(
 @router.post("", response_model=ProductRead, status_code=status.HTTP_201_CREATED)
 def create_product(
     payload: ProductCreateRequest,
-    _admin: User = Depends(require_admin),
+    claims: TokenClaims = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ) -> ProductRead:
-    return product_service.create_product(db, payload)
+    return product_service.create_product(db, payload, claims=claims)
 
 
 @router.patch("/{product_id}", response_model=ProductRead)
 def update_product(
     product_id: uuid.UUID,
     payload: ProductUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    claims: TokenClaims = Depends(get_current_claims),
     db: Session = Depends(get_db),
 ) -> ProductRead:
     return product_service.update_product(
         db,
         product_id,
         payload,
-        is_admin=current_user.role == "admin",
+        claims=claims,
     )
 
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_product(
     product_id: uuid.UUID,
-    _admin: User = Depends(require_admin),
+    claims: TokenClaims = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ) -> None:
-    product_service.deactivate_product(db, product_id)
+    product_service.deactivate_product(db, product_id, claims=claims)

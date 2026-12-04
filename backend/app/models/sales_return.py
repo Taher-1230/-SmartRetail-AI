@@ -2,10 +2,11 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, Uuid
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.utils.money import ExactMoney
 
 
 def utcnow() -> datetime:
@@ -42,10 +43,12 @@ class SalesReturn(Base):
     )
     refund_method: Mapped[str] = mapped_column(String(20), nullable=False)
     reason: Mapped[str] = mapped_column(String(255), nullable=False)
-    subtotal_refund: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    tax_refund: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    total_refund: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    profit_reversal: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    subtotal_refund: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    tax_refund: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    total_refund: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    profit_reversal: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, index=True
     )
@@ -87,10 +90,10 @@ class ReturnItem(Base):
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     condition: Mapped[str] = mapped_column(String(16), nullable=False)
-    net_refund_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    tax_refund_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    line_refund_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    cost_reversal_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    net_refund_amount: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    tax_refund_amount: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    line_refund_total: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    cost_reversal_total: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
 
     sales_return = relationship("SalesReturn", back_populates="items")
     sale_item = relationship("SaleItem")

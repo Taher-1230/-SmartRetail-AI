@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as http from 'node:http'
 import * as net from 'node:net'
 import * as path from 'node:path'
+import { type DesktopActiveEnvironment } from './app-paths'
 
 export type BackendLifecyclePhase =
   | 'idle'
@@ -14,15 +15,24 @@ export type BackendLifecyclePhase =
   | 'error'
   | 'stopped'
 
+export type BackendDatabaseHealth =
+  | 'connected'
+  | 'needs_setup'
+  | 'recovery_required'
+  | 'unconfigured'
+  | 'unreachable'
+
 export interface BackendHealthPayload {
   status: string
-  database: 'connected' | 'unconfigured' | 'unreachable'
+  database: BackendDatabaseHealth
   mode?: string
+  environment?: DesktopActiveEnvironment
 }
 
 export interface BackendStatusSnapshot {
   phase: BackendLifecyclePhase
-  databaseStatus: 'unknown' | 'connected' | 'unconfigured' | 'unreachable'
+  databaseStatus: 'unknown' | BackendDatabaseHealth
+  activeEnvironment: DesktopActiveEnvironment
   port: number | null
   apiOrigin: string | null
   errorMessage: string | null
@@ -36,6 +46,8 @@ export interface BackendManagerOptions {
   logFilePath: string
   allowedUiOrigin: string
   databaseUrl?: string
+  activeEnvironment?: DesktopActiveEnvironment
+  jwtSecretProvider?: (env: DesktopActiveEnvironment) => string
   startupTimeoutMs?: number
   onStatusChange?: (snapshot: BackendStatusSnapshot) => void
 }
@@ -94,7 +106,8 @@ export class BackendManager {
   private child: ChildProcess | null = null
   private trackedPid: number | null = null
   private launchToken: string = crypto.randomBytes(32).toString('hex')
-  private jwtSecret: string = crypto.randomBytes(32).toString('hex')
+  private jwtSecret: string = ''
+  private activeEnvironment: DesktopActiveEnvironment
   private currentPort: number | null = null
   private phase: BackendLifecyclePhase = 'idle'
   private databaseStatus: BackendStatusSnapshot['databaseStatus'] = 'unknown'
@@ -104,6 +117,15 @@ export class BackendManager {
 
   constructor(options: BackendManagerOptions) {
     this.opts = options
+    this.activeEnvironment = options.activeEnvironment ?? 'production'
+  }
+
+  public getActiveEnvironment(): DesktopActiveEnvironment {
+    return this.activeEnvironment
+  }
+
+  public setActiveEnvironment(env: DesktopActiveEnvironment): void {
+    this.activeEnvironment = env
   }
 
   /** Exposed strictly to Main Process webRequest header injector — NEVER to renderer or preload. */
@@ -119,6 +141,7 @@ export class BackendManager {
     return {
       phase: this.phase,
       databaseStatus: this.databaseStatus,
+      activeEnvironment: this.activeEnvironment,
       port: this.currentPort,
       apiOrigin: this.getApiOrigin(),
       errorMessage: this.errorMessage,
@@ -155,7 +178,19 @@ export class BackendManager {
     this.databaseStatus = 'unknown'
     this.phase = 'starting'
     this.launchToken = crypto.randomBytes(32).toString('hex')
-    this.jwtSecret = crypto.randomBytes(32).toString('hex')
+    try {
+      this.jwtSecret = this.opts.jwtSecretProvider
+        ? this.opts.jwtSecretProvider(this.activeEnvironment)
+        : this.jwtSecret || crypto.randomBytes(32).toString('hex')
+    } catch (err) {
+      this.phase = 'error'
+      this.errorMessage = sanitizeDiagnosticText(
+        err instanceof Error ? err.message : 'Secure signing secret unavailable.',
+      )
+      this.pushLog(this.errorMessage)
+      this.emitStatus()
+      return this.getStatusSnapshot()
+    }
     this.emitStatus()
 
     const maxAttempts = 3
@@ -218,6 +253,8 @@ export class BackendManager {
       SMARTRETAIL_DESKTOP_MODE: '1',
       SMARTRETAIL_DESKTOP_TOKEN: this.launchToken,
       SMARTRETAIL_DATA_DIR: this.opts.dataDir,
+      SMARTRETAIL_ACTIVE_ENV: this.activeEnvironment,
+      SMARTRETAIL_ALLOW_LOCAL_RECOVERY: '1',
       JWT_SECRET_KEY: this.jwtSecret,
       CORS_ORIGINS: this.opts.allowedUiOrigin,
       COOKIE_SECURE: 'false',
@@ -227,9 +264,15 @@ export class BackendManager {
 
     if (this.opts.isPackaged) {
       childEnv.SMARTRETAIL_IGNORE_DOTENV = '1'
-      childEnv.DATABASE_URL = this.opts.databaseUrl ?? ''
-    } else if (this.opts.databaseUrl !== undefined) {
-      childEnv.DATABASE_URL = this.opts.databaseUrl
+      if (this.opts.databaseUrl && this.opts.databaseUrl.trim()) {
+        childEnv.DATABASE_URL = this.opts.databaseUrl.trim()
+      } else {
+        delete childEnv.DATABASE_URL
+      }
+    } else if (this.opts.databaseUrl !== undefined && this.opts.databaseUrl.trim()) {
+      childEnv.DATABASE_URL = this.opts.databaseUrl.trim()
+    } else {
+      delete childEnv.DATABASE_URL
     }
 
     let exitedEarly = false
@@ -275,7 +318,7 @@ export class BackendManager {
       }
     })
 
-    const deadline = Date.now() + (this.opts.startupTimeoutMs ?? 20000)
+    const deadline = Date.now() + (this.opts.startupTimeoutMs ?? 30000)
     while (Date.now() < deadline) {
       if (exitedEarly) {
         return {
@@ -342,6 +385,95 @@ export class BackendManager {
       req.on('timeout', () => {
         req.destroy()
         resolve({ verified: false, payload: { status: 'starting', database: 'unreachable' } })
+      })
+    })
+  }
+
+  public async runMaintenanceCli(
+    cliArgs: string[],
+  ): Promise<{ ok: boolean; exitCode: number | null; stdout: string; stderr: string }> {
+    const isWin = process.platform === 'win32'
+    let command: string
+    let args: string[]
+    let cwd: string
+
+    if (this.opts.isPackaged) {
+      command = this.opts.backendDirOrExe
+      if (!fs.existsSync(command)) {
+        return {
+          ok: false,
+          exitCode: 1,
+          stdout: '',
+          stderr: 'Packaged backend executable is missing.',
+        }
+      }
+      args = [...cliArgs]
+      cwd = path.dirname(command)
+    } else {
+      const backendRoot = path.resolve(this.opts.backendDirOrExe)
+      const venvPython = isWin
+        ? path.join(backendRoot, '.venv', 'Scripts', 'python.exe')
+        : path.join(backendRoot, '.venv', 'bin', 'python')
+      if (!fs.existsSync(venvPython)) {
+        return {
+          ok: false,
+          exitCode: 1,
+          stdout: '',
+          stderr: `Backend virtual environment Python not found at ${venvPython}`,
+        }
+      }
+      command = venvPython
+      args = ['desktop_entry.py', ...cliArgs]
+      cwd = backendRoot
+    }
+
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      APP_ENV: this.opts.isPackaged ? 'production' : 'development',
+      SMARTRETAIL_DESKTOP_MODE: '1',
+      SMARTRETAIL_DATA_DIR: this.opts.dataDir,
+      SMARTRETAIL_ACTIVE_ENV: this.activeEnvironment,
+      PYTHONUNBUFFERED: '1',
+    }
+    if (this.opts.isPackaged) {
+      childEnv.SMARTRETAIL_IGNORE_DOTENV = '1'
+      delete childEnv.DATABASE_URL
+    } else if (!this.opts.databaseUrl?.trim()) {
+      delete childEnv.DATABASE_URL
+    }
+
+    return new Promise((resolve) => {
+      const proc = spawn(command, args, {
+        cwd,
+        env: childEnv,
+        shell: false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stdout = ''
+      let stderr = ''
+      const timer = setTimeout(() => {
+        try {
+          proc.kill()
+        } catch {
+          // ignore
+        }
+      }, 60000)
+
+      proc.stdout?.on('data', (d: Buffer) => {
+        stdout += d.toString('utf-8')
+      })
+      proc.stderr?.on('data', (d: Buffer) => {
+        stderr += d.toString('utf-8')
+      })
+      proc.on('close', (code) => {
+        clearTimeout(timer)
+        resolve({
+          ok: code === 0,
+          exitCode: code,
+          stdout: stdout.trim(),
+          stderr: sanitizeDiagnosticText(stderr.trim()),
+        })
       })
     })
   }

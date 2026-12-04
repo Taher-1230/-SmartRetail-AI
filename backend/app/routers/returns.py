@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies.auth import get_current_user, require_admin
+from app.dependencies.auth import get_current_user, require_admin_claims
 from app.models.user import User
 from app.schemas.sales_return import (
     ReturnableSaleLookupRead,
@@ -10,6 +10,7 @@ from app.schemas.sales_return import (
     SalesReturnRead,
 )
 from app.services import return_service
+from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/returns", tags=["Sales Returns"])
 
@@ -40,12 +41,12 @@ def lookup_sale_by_invoice(
 def create_return(
     payload: SalesReturnCreateRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    admin: User = Depends(require_admin),
+    claims: TokenClaims = Depends(require_admin_claims),
     db: Session = Depends(get_db),
 ) -> SalesReturnRead:
     return return_service.create_sales_return(
         db,
         payload,
-        admin,
+        claims=claims,
         header_idempotency_key=idempotency_key,
     )

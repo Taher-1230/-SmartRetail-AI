@@ -6,7 +6,18 @@ from pathlib import Path
 BACKEND_DIR = Path(SPECPATH).resolve()
 
 hiddenimports = [
+    "sqlite3",
+    "_sqlite3",
     "app.main",
+    "app.utils.money",
+    "app.utils.rate_limit",
+    "app.services.sqlite_bootstrap",
+    "app.services.setup_service",
+    "app.services.backup_service",
+    "app.services.demo_seeder",
+    "app.routers.system",
+    "app.routers.setup",
+    "app.routers.backups",
     "uvicorn.logging",
     "uvicorn.loops",
     "uvicorn.loops.auto",

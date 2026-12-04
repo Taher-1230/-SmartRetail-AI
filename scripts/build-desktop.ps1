@@ -23,14 +23,17 @@ if (Test-Path $InstallerDir) { Remove-Item -Recurse -Force $InstallerDir }
 & npm --prefix $DesktopDir run package:win
 if ($LASTEXITCODE -ne 0) { throw "electron-builder packaging failed." }
 
-$InstallerExe = Join-Path $InstallerDir "SmartRetail-Setup-0.1.0.exe"
+$PkgJson = Get-Content (Join-Path $DesktopDir "package.json") -Raw | ConvertFrom-Json
+$Version = $PkgJson.version
+$InstallerName = "SmartRetail-Setup-$Version.exe"
+$InstallerExe = Join-Path $InstallerDir $InstallerName
 if (-not (Test-Path $InstallerExe)) {
     throw "Expected installer not found at $InstallerExe"
 }
 
 $Hash = (Get-FileHash -Algorithm SHA256 -Path $InstallerExe).Hash.ToLowerInvariant()
 $ChecksumFile = "$InstallerExe.sha256"
-"$Hash  SmartRetail-Setup-0.1.0.exe" | Out-File -FilePath $ChecksumFile -Encoding ascii
+"$Hash  $InstallerName" | Out-File -FilePath $ChecksumFile -Encoding ascii
 
 $SizeBytes = (Get-Item $InstallerExe).Length
 Write-Host "Installer created: $InstallerExe ($SizeBytes bytes)"

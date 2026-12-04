@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str = Field(default="")
     jwt_algorithm: str = "HS256"
-    jwt_access_token_expire_minutes: int = 60
+    jwt_access_token_expire_minutes: int = 480
 
     cookie_name: str = "smartretail_access_token"
     cookie_secure: bool = False
@@ -48,15 +48,34 @@ class Settings(BaseSettings):
     desktop_mode: bool = Field(default=False, validation_alias="SMARTRETAIL_DESKTOP_MODE")
     desktop_token: str = Field(default="", validation_alias="SMARTRETAIL_DESKTOP_TOKEN")
     desktop_data_dir: str = Field(default="", validation_alias="SMARTRETAIL_DATA_DIR")
+    active_env: Literal["production", "demo"] = Field(
+        default="production",
+        validation_alias="SMARTRETAIL_ACTIVE_ENV",
+    )
+    allow_local_recovery: bool = Field(
+        default=False,
+        validation_alias="SMARTRETAIL_ALLOW_LOCAL_RECOVERY",
+    )
 
     @field_validator("cors_origins")
     @classmethod
     def validate_cors_origins(cls, value: str) -> str:
         return value.strip()
 
+    @field_validator("active_env", mode="before")
+    @classmethod
+    def normalize_active_env(cls, value: object) -> str:
+        text = str(value or "production").strip().lower()
+        return "demo" if text == "demo" else "production"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip().rstrip("/") for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def local_recovery_enabled(self) -> bool:
+        """Restrict browser-less local recovery endpoints to desktop/test mode or explicit local opt-in."""
+        return bool(self.desktop_mode or self.app_env == "test" or self.allow_local_recovery)
 
 
 @lru_cache

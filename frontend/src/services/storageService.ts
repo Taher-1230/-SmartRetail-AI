@@ -13,6 +13,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   logoDataUrl: null,
   address: '',
   cityStatePin: '',
+  stateName: '',
   phone: '',
   email: '',
   isGstRegistered: false,
@@ -24,9 +25,16 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   taxPricingMode: 'EXCLUSIVE',
   defaultTaxRate: 0,
   defaultPrinterFormat: '80MM',
+  defaultBarcodeSize: '40x25',
   defaultReorderThreshold: 5,
   invoiceFooter: '',
   returnPolicy: '',
+  setupCompleted: false,
+  setupMode: 'PRODUCTION',
+  autoBackupEnabled: true,
+  backupRetentionCount: 14,
+  customBackupDir: null,
+  lastBackupAt: null,
 }
 
 export interface UiFlags {

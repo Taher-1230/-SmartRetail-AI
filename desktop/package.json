@@ -1,6 +1,6 @@
 {
   "name": "smartretail-desktop",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "description": "SmartRetail Windows Desktop Shell (Electron + Local FastAPI Lifecycle)",
   "main": "dist/main.js",

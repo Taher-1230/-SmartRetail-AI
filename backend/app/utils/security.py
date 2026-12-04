@@ -1,5 +1,8 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import secrets
 from typing import Any
+import uuid
 
 import jwt
 from argon2 import PasswordHasher
@@ -8,10 +11,19 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from app.config import get_settings
 
 _password_hasher = PasswordHasher()
+RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 class SecurityConfigurationError(RuntimeError):
     """Raised when JWT_SECRET_KEY is missing or insecure."""
+
+
+@dataclass(frozen=True)
+class TokenClaims:
+    user_id: uuid.UUID
+    role: str
+    token_version: int
+    env: str
 
 
 def hash_password(plain_password: str) -> str:
@@ -25,23 +37,65 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
         return False
 
 
+def generate_recovery_code() -> str:
+    """Generate a CSPRNG high-entropy 16-character recovery code formatted for offline display."""
+    raw = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(16))
+    return f"SR-{raw[0:4]}-{raw[4:8]}-{raw[8:12]}-{raw[12:16]}"
+
+
+def normalize_recovery_code(raw_code: str) -> str:
+    """Normalize user-entered recovery codes safely (case-insensitive, preserves optional SR-)."""
+    cleaned = "".join(ch for ch in raw_code.strip().upper() if ch.isalnum())
+    if cleaned.startswith("SR") and len(cleaned) == 18:
+        cleaned = cleaned[2:]
+    if len(cleaned) != 16:
+        return ""
+    return f"SR-{cleaned[0:4]}-{cleaned[4:8]}-{cleaned[8:12]}-{cleaned[12:16]}"
+
+
+def hash_recovery_code(raw_code: str) -> str:
+    normalized = normalize_recovery_code(raw_code)
+    if not normalized:
+        raise ValueError("Invalid recovery code format.")
+    return _password_hasher.hash(normalized)
+
+
+def verify_recovery_code(raw_code: str, stored_hash: str | None) -> bool:
+    if not stored_hash:
+        return False
+    normalized = normalize_recovery_code(raw_code)
+    if not normalized:
+        return False
+    return verify_password(normalized, stored_hash)
+
+
 def _get_jwt_secret() -> str:
     settings = get_settings()
     secret = settings.jwt_secret_key.strip()
     if not secret or secret.startswith("replace-with-"):
         raise SecurityConfigurationError(
-            "JWT_SECRET_KEY is not configured. Set a strong random secret in backend/.env."
+            "JWT_SECRET_KEY is not configured. Set a strong random secret in backend/.env or desktop runtime."
         )
     return secret
 
 
-def create_access_token(subject: str, role: str, expires_minutes: int | None = None) -> str:
+def create_access_token(
+    subject: str,
+    role: str,
+    expires_minutes: int | None = None,
+    *,
+    token_version: int = 1,
+    env: str | None = None,
+) -> str:
     settings = get_settings()
     ttl = expires_minutes or settings.jwt_access_token_expire_minutes
     now = datetime.now(timezone.utc)
+    active_env = env or settings.active_env
     payload: dict[str, Any] = {
         "sub": subject,
         "role": role,
+        "tv": int(token_version),
+        "env": active_env,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=ttl)).timestamp()),
     }

@@ -1,5 +1,14 @@
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+
+export type DesktopActiveEnvironment = 'production' | 'demo'
+
+export interface SafeStorageLike {
+  isEncryptionAvailable(): boolean
+  encryptString(plainText: string): Buffer
+  decryptString(encrypted: Buffer): string
+}
 
 export interface DesktopAppPaths {
   bucket: 'dev' | 'test' | 'app'
@@ -156,4 +165,80 @@ export function readOptionalDesktopDatabaseUrl(configDir: string): string {
   } catch {
     return ''
   }
+}
+
+export function resolveEnvironmentSubpaths(
+  basePaths: DesktopAppPaths,
+  activeEnv: DesktopActiveEnvironment,
+): { envRoot: string; data: string; backups: string; staging: string; exports: string; logs: string } {
+  const envRoot = activeEnv === 'demo' ? path.join(basePaths.root, 'demo') : basePaths.root
+  const subpaths = {
+    envRoot,
+    data: path.join(envRoot, 'data'),
+    backups: path.join(envRoot, 'backups'),
+    staging: path.join(envRoot, 'staging'),
+    exports: path.join(envRoot, 'exports'),
+    logs: path.join(envRoot, 'logs'),
+  }
+  for (const dir of Object.values(subpaths)) {
+    fs.mkdirSync(dir, { recursive: true })
+  }
+  return subpaths
+}
+
+export function readActiveEnvironment(configDir: string): DesktopActiveEnvironment {
+  const envFile = path.join(configDir, 'active-env.json')
+  try {
+    if (!fs.existsSync(envFile)) return 'production'
+    const parsed = JSON.parse(fs.readFileSync(envFile, 'utf-8')) as { activeEnvironment?: string }
+    return parsed.activeEnvironment === 'demo' ? 'demo' : 'production'
+  } catch {
+    return 'production'
+  }
+}
+
+export function writeActiveEnvironment(
+  configDir: string,
+  activeEnvironment: DesktopActiveEnvironment,
+): void {
+  fs.mkdirSync(configDir, { recursive: true })
+  const envFile = path.join(configDir, 'active-env.json')
+  fs.writeFileSync(
+    envFile,
+    JSON.stringify({ activeEnvironment }, null, 2),
+    'utf-8',
+  )
+}
+
+export function loadOrCreateDpapiJwtSecret(options: {
+  configDir: string
+  activeEnvironment: DesktopActiveEnvironment
+  safeStorage: SafeStorageLike
+  rotate?: boolean
+}): string {
+  const { configDir, activeEnvironment, safeStorage, rotate = false } = options
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error(
+      'Windows DPAPI secure storage is unavailable on this system. Refusing to store signing secrets in plaintext.',
+    )
+  }
+
+  fs.mkdirSync(configDir, { recursive: true })
+  const secretFile = path.join(configDir, `jwt-secret-${activeEnvironment}.dpapi`)
+
+  if (!rotate && fs.existsSync(secretFile)) {
+    const encryptedBuf = fs.readFileSync(secretFile)
+    const decrypted = safeStorage.decryptString(encryptedBuf).trim()
+    if (!/^[a-f0-9]{64,}$/i.test(decrypted)) {
+      throw new Error(`Stored DPAPI signing secret for ${activeEnvironment} failed format validation.`)
+    }
+    return decrypted
+  }
+
+  const freshSecret = crypto.randomBytes(32).toString('hex')
+  const encrypted = safeStorage.encryptString(freshSecret)
+  const tmpFile = `${secretFile}.tmp`
+  fs.writeFileSync(tmpFile, encrypted)
+  fs.renameSync(tmpFile, secretFile)
+  return freshSecret
 }

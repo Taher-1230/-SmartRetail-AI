@@ -41,3 +41,15 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Local SQLite databases, desktop secrets & backups (never track)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.dpapi
+backups/
+staging/
+restore-pending.json
+db-state.json

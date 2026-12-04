@@ -6,6 +6,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.database import run_in_write_transaction
+from app.dependencies.auth import revalidate_actor
 from app.models.product import Product
 from app.models.sale import Sale, SaleItem
 from app.models.sales_return import ReturnItem, SalesReturn
@@ -20,7 +22,8 @@ from app.schemas.sales_return import (
 )
 from app.services import counter_service, sale_service
 from app.utils.errors import ApiError
-from app.utils.tax import q2
+from app.utils.money import q2, raw_sum_money, sum_money_to_decimal
+from app.utils.security import TokenClaims
 
 
 def to_return_read(ret: SalesReturn, *, include_profit: bool = True) -> SalesReturnRead:
@@ -55,22 +58,29 @@ def to_return_read(ret: SalesReturn, *, include_profit: bool = True) -> SalesRet
     )
 
 
-def _already_returned_by_sale_item(db: Session, sale_item_ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[int, Decimal, Decimal]]:
+def _already_returned_by_sale_item(
+    db: Session, sale_item_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, tuple[int, Decimal, Decimal]]:
     if not sale_item_ids:
         return {}
+    dialect = db.get_bind().dialect.name
     rows = db.execute(
         select(
             ReturnItem.sale_item_id,
             func.coalesce(func.sum(ReturnItem.quantity), 0),
-            func.coalesce(func.sum(ReturnItem.net_refund_amount), 0),
-            func.coalesce(func.sum(ReturnItem.tax_refund_amount), 0),
+            raw_sum_money(ReturnItem.net_refund_amount, dialect),
+            raw_sum_money(ReturnItem.tax_refund_amount, dialect),
         )
         .where(ReturnItem.sale_item_id.in_(sale_item_ids))
         .group_by(ReturnItem.sale_item_id)
     ).all()
     return {
-        sid: (int(qty), Decimal(str(net)), Decimal(str(tax)))
-        for sid, qty, net, tax in rows
+        sid: (
+            int(qty),
+            sum_money_to_decimal(dialect, net_raw),
+            sum_money_to_decimal(dialect, tax_raw),
+        )
+        for sid, qty, net_raw, tax_raw in rows
     }
 
 
@@ -108,54 +118,60 @@ def lookup_sale_for_return(db: Session, invoice_number: str) -> ReturnableSaleLo
 def create_sales_return(
     db: Session,
     payload: SalesReturnCreateRequest,
-    admin: User,
+    admin: User | None = None,
     *,
+    claims: TokenClaims | None = None,
     header_idempotency_key: str | None = None,
 ) -> SalesReturnRead:
     idem = (header_idempotency_key or payload.idempotency_key or "").strip() or None
-    if idem is not None:
-        existing = db.scalar(
-            select(SalesReturn)
-            .options(
-                joinedload(SalesReturn.sale),
-                joinedload(SalesReturn.processed_by),
-                joinedload(SalesReturn.items).joinedload(ReturnItem.sale_item),
-            )
-            .where(SalesReturn.idempotency_key == idem)
-        )
-        if existing is not None:
-            return to_return_read(existing, include_profit=admin.role == "admin")
 
-    # Aggregate requested items per (sale_item_id, condition) preserving duplicates cleanly
     total_qty_by_sale_item: dict[uuid.UUID, int] = {}
     for entry in payload.items:
         total_qty_by_sale_item[entry.sale_item_id] = (
             total_qty_by_sale_item.get(entry.sale_item_id, 0) + entry.quantity
         )
 
-    try:
-        # Lock parent Sale first to serialize concurrent partial returns against the same invoice
+    def _op(tx_db: Session) -> uuid.UUID:
+        actor = revalidate_actor(tx_db, claims=claims, actor=admin, require_admin=True)
+
+        if idem is not None:
+            existing = tx_db.scalar(
+                select(SalesReturn)
+                .options(
+                    joinedload(SalesReturn.sale),
+                    joinedload(SalesReturn.processed_by),
+                    joinedload(SalesReturn.items).joinedload(ReturnItem.sale_item),
+                )
+                .where(SalesReturn.idempotency_key == idem)
+            )
+            if existing is not None:
+                return existing.id
+
+        # Lock parent Sale first (FOR UPDATE on PG; BEGIN IMMEDIATE on SQLite)
         sale_stmt = (
             select(Sale)
             .where(Sale.id == payload.sale_id)
             .execution_options(populate_existing=True)
         )
-        if db.get_bind().dialect.name == "postgresql":
+        if tx_db.get_bind().dialect.name == "postgresql":
             sale_stmt = sale_stmt.with_for_update(of=Sale)
-        sale = db.scalar(sale_stmt)
+        sale = tx_db.scalar(sale_stmt)
         if sale is None:
             raise ApiError(404, "Original sale transaction not found.", "TRANSACTION_NOT_FOUND")
 
-        sale_items = db.scalars(select(SaleItem).where(SaleItem.sale_id == sale.id)).all()
+        sale_items = tx_db.scalars(select(SaleItem).where(SaleItem.sale_id == sale.id)).all()
         si_map = {si.id: si for si in sale_items}
 
         for req_si_id in total_qty_by_sale_item:
             if req_si_id not in si_map:
-                raise ApiError(404, f"Sale item {req_si_id} does not belong to this invoice.", "SALE_ITEM_NOT_FOUND")
+                raise ApiError(
+                    404,
+                    f"Sale item {req_si_id} does not belong to this invoice.",
+                    "SALE_ITEM_NOT_FOUND",
+                )
 
-        prior_map = _already_returned_by_sale_item(db, list(si_map.keys()))
+        prior_map = _already_returned_by_sale_item(tx_db, list(si_map.keys()))
 
-        # Lock referenced products in sorted UUID order before adjusting resellable inventory
         sorted_pids = sorted({si_map[e.sale_item_id].product_id for e in payload.items}, key=str)
         prod_stmt = (
             select(Product)
@@ -163,11 +179,10 @@ def create_sales_return(
             .order_by(Product.id)
             .execution_options(populate_existing=True)
         )
-        if db.get_bind().dialect.name == "postgresql":
+        if tx_db.get_bind().dialect.name == "postgresql":
             prod_stmt = prod_stmt.with_for_update(of=Product)
-        prod_map = {p.id: p for p in db.scalars(prod_stmt).all()}
+        prod_map = {p.id: p for p in tx_db.scalars(prod_stmt).all()}
 
-        # Validate total remaining returnable quantity first
         for req_si_id, total_req_qty in total_qty_by_sale_item.items():
             si = si_map[req_si_id]
             prev_qty = prior_map.get(req_si_id, (0, Decimal("0.00"), Decimal("0.00")))[0]
@@ -181,14 +196,13 @@ def create_sales_return(
 
         now = datetime.now(timezone.utc)
         return_number = counter_service.next_dated_document_ref(
-            db,
+            tx_db,
             prefix="RET",
             model_cls=SalesReturn,
             column_attr=SalesReturn.return_number,
             now=now,
         )
 
-        # Track per-sale-item cumulative refund state across multiple lines in one request too
         running_qty = {sid: prior_map.get(sid, (0, Decimal("0.00"), Decimal("0.00")))[0] for sid in si_map}
         running_net = {sid: prior_map.get(sid, (0, Decimal("0.00"), Decimal("0.00")))[1] for sid in si_map}
         running_tax = {sid: prior_map.get(sid, (0, Decimal("0.00"), Decimal("0.00")))[2] for sid in si_map}
@@ -203,7 +217,6 @@ def create_sales_return(
             si = si_map[entry.sale_item_id]
             prod = prod_map[si.product_id]
 
-            # Net & tax snapshots on the original line (safe fallback for legacy sales)
             orig_net = (
                 si.taxable_value
                 if si.taxable_value is not None
@@ -218,8 +231,8 @@ def create_sales_return(
                 net_refund = remaining_net
                 tax_refund_line = remaining_tax
             else:
-                net_refund = min(remaining_net, q2((orig_net * entry.quantity) / si.quantity))
-                tax_refund_line = min(remaining_tax, q2((orig_tax * entry.quantity) / si.quantity))
+                net_refund = min(remaining_net, q2((orig_net * entry.quantity) / Decimal(si.quantity)))
+                tax_refund_line = min(remaining_tax, q2((orig_tax * entry.quantity) / Decimal(si.quantity)))
 
             running_qty[si.id] += entry.quantity
             running_net[si.id] += net_refund
@@ -227,7 +240,6 @@ def create_sales_return(
 
             line_refund = net_refund + tax_refund_line
             cost_rev = q2(si.unit_purchase_cost * entry.quantity)
-            # Resellable restocks recover COGS into inventory; damaged items remain written-off
             line_profit_reversal = (
                 net_refund - cost_rev if entry.condition == "RESELLABLE" else net_refund
             )
@@ -274,10 +286,23 @@ def create_sales_return(
                     )
                 )
 
+        # Enforce hard invariant: cumulative refunds across returns for this invoice never exceed total paid
+        dialect = tx_db.get_bind().dialect.name
+        prior_invoice_refunds_raw = tx_db.scalar(
+            select(raw_sum_money(SalesReturn.total_refund, dialect)).where(SalesReturn.sale_id == sale.id)
+        )
+        prior_invoice_refunds = sum_money_to_decimal(dialect, prior_invoice_refunds_raw)
+        if prior_invoice_refunds + subtotal_refund + tax_refund > sale.total_amount:
+            raise ApiError(
+                409,
+                "Cumulative refunds cannot exceed the original invoice paid total.",
+                "EXCESSIVE_REFUND",
+            )
+
         sales_return = SalesReturn(
             return_number=return_number,
             sale_id=sale.id,
-            processed_by_id=admin.id,
+            processed_by_id=actor.id,
             idempotency_key=idem,
             refund_method=payload.refund_method,
             reason=payload.reason,
@@ -288,14 +313,14 @@ def create_sales_return(
             created_at=now,
             items=ret_items,
         )
-        db.add(sales_return)
-        db.flush()
+        tx_db.add(sales_return)
+        tx_db.flush()
 
         for prod, prev_qty, qty_delta, mtype, new_qty, reason in movement_specs:
-            db.add(
+            tx_db.add(
                 StockMovement(
                     product_id=prod.id,
-                    actor_id=admin.id,
+                    actor_id=actor.id,
                     sale_id=sale.id,
                     return_id=sales_return.id,
                     movement_type=mtype,
@@ -303,17 +328,16 @@ def create_sales_return(
                     quantity_change=qty_delta,
                     new_quantity=new_qty,
                     reason=reason[:255],
-                    is_demo=False,
+                    is_demo=sale.is_demo,
                     created_at=now,
                 )
             )
 
-        db.commit()
-    except ApiError:
-        db.rollback()
-        raise
+        return sales_return.id
+
+    try:
+        return_id = run_in_write_transaction(db, _op)
     except IntegrityError as exc:
-        db.rollback()
         if idem is not None:
             existing = db.scalar(
                 select(SalesReturn)
@@ -325,7 +349,7 @@ def create_sales_return(
                 .where(SalesReturn.idempotency_key == idem)
             )
             if existing is not None:
-                return to_return_read(existing, include_profit=admin.role == "admin")
+                return to_return_read(existing, include_profit=True)
         raise ApiError(409, "Return could not be processed due to conflict.", "RETURN_CONFLICT") from exc
 
     created = db.scalar(
@@ -335,10 +359,10 @@ def create_sales_return(
             joinedload(SalesReturn.processed_by),
             joinedload(SalesReturn.items).joinedload(ReturnItem.sale_item),
         )
-        .where(SalesReturn.id == sales_return.id)
+        .where(SalesReturn.id == return_id)
     )
     assert created is not None
-    return to_return_read(created, include_profit=admin.role == "admin")
+    return to_return_read(created, include_profit=True)
 
 
 def list_returns(

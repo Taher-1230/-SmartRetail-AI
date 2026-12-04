@@ -2,10 +2,11 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, Uuid
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.utils.money import ExactMoney, ExactRate
 
 
 def utcnow() -> datetime:
@@ -32,9 +33,11 @@ class Purchase(Base):
     supplier_invoice_number: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     purchase_date: Mapped[date] = mapped_column(Date, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT", index=True)
-    subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    tax_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    subtotal: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    tax_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    total_amount: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
     notes: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     created_by_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -65,7 +68,7 @@ class PurchaseItem(Base):
     __table_args__ = (
         CheckConstraint("quantity_received > 0", name="ck_purchase_items_qty_positive"),
         CheckConstraint("unit_purchase_cost > 0", name="ck_purchase_items_cost_positive"),
-        CheckConstraint("tax_rate >= 0 AND tax_rate <= 28", name="ck_purchase_items_tax_rate_range"),
+        CheckConstraint("tax_rate >= 0", name="ck_purchase_items_tax_rate_non_negative"),
         CheckConstraint("tax_amount >= 0", name="ck_purchase_items_tax_non_negative"),
         CheckConstraint("line_total >= 0", name="ck_purchase_items_total_non_negative"),
     )
@@ -84,10 +87,14 @@ class PurchaseItem(Base):
         nullable=False,
     )
     quantity_received: Mapped[int] = mapped_column(Integer, nullable=False)
-    unit_purchase_cost: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    tax_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("0.00"))
-    tax_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
-    line_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    unit_purchase_cost: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
+    tax_rate: Mapped[Decimal] = mapped_column(
+        ExactRate(), nullable=False, default=Decimal("0.00")
+    )
+    tax_amount: Mapped[Decimal] = mapped_column(
+        ExactMoney(), nullable=False, default=Decimal("0.00")
+    )
+    line_total: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
 
     purchase = relationship("Purchase", back_populates="items")
     product = relationship("Product")

@@ -1,15 +1,18 @@
 import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
-import { AlertCircle, RefreshCw } from 'lucide-react'
+import { AlertCircle, ArrowRightLeft, Loader2, RefreshCw, Sparkles } from 'lucide-react'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { TopBar } from '@/components/layout/TopBar'
 import { Button } from '@/components/ui/button'
 import { useApp } from '@/hooks/useApp'
+import { useDesktopEnvironment } from '@/runtime/desktopEnvironmentContext'
 
 export function AppLayout() {
   const { dataError, isLoadingData, refreshAll } = useApp()
+  const { isDesktop, activeEnvironment, switchEnvironment } = useDesktopEnvironment()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [switchingEnv, setSwitchingEnv] = useState(false)
 
   return (
     <div className="flex min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-slate-900">
@@ -20,6 +23,44 @@ export function AppLayout() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
+        {isDesktop && activeEnvironment === 'demo' && (
+          <div
+            role="status"
+            className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-100 px-4 py-2 text-xs text-amber-950 lg:px-8"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <span>
+                <strong>Demo Mode — Isolated Sample Database</strong> (changes here never affect
+                your real shop database)
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={switchingEnv}
+              onClick={async () => {
+                setSwitchingEnv(true)
+                try {
+                  await switchEnvironment('production')
+                } catch {
+                  // DesktopGate surfaces actionable switch error UI cleanly
+                } finally {
+                  setSwitchingEnv(false)
+                }
+              }}
+              className="h-7 border-amber-400 bg-white text-xs text-amber-950 hover:bg-amber-50"
+            >
+              {switchingEnv ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <ArrowRightLeft className="h-3 w-3" />
+              )}
+              Switch to Real Store
+            </Button>
+          </div>
+        )}
         <TopBar onOpenMobileMenu={() => setMobileMenuOpen(true)} />
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           <div className="mx-auto max-w-7xl space-y-5">

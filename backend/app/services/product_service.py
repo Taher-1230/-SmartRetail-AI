@@ -4,11 +4,15 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.database import run_in_write_transaction
+from app.dependencies.auth import revalidate_actor
 from app.models.category import Category
 from app.models.product import Product
 from app.schemas.product import ProductCreateRequest, ProductRead, ProductUpdateRequest
 from app.services import counter_service, store_setting_service
 from app.utils.errors import ApiError
+from app.utils.money import q4
+from app.utils.security import TokenClaims
 
 
 def to_product_read(product: Product, *, include_cost: bool = True) -> ProductRead:
@@ -110,11 +114,18 @@ def get_product_by_barcode_or_404(db: Session, code: str) -> Product:
     return product
 
 
-def generate_unique_internal_barcode(db: Session) -> str:
-    store = store_setting_service.get_or_create_store_setting(db)
-    barcode = counter_service.next_internal_barcode(db, store.invoice_prefix)
-    db.commit()
-    return barcode
+def generate_unique_internal_barcode(
+    db: Session,
+    *,
+    claims: TokenClaims | None = None,
+) -> str:
+    def _op(tx_db: Session) -> str:
+        if claims is not None:
+            revalidate_actor(tx_db, claims=claims, require_admin=True)
+        store = store_setting_service.get_or_create_store_setting(tx_db)
+        return counter_service.next_internal_barcode(tx_db, store.invoice_prefix)
+
+    return run_in_write_transaction(db, _op)
 
 
 def _ensure_unique_sku_and_barcode(
@@ -147,43 +158,53 @@ def _ensure_unique_sku_and_barcode(
         )
 
 
-def create_product(db: Session, payload: ProductCreateRequest) -> ProductRead:
-    category = db.get(Category, payload.category_id)
-    if category is None:
-        raise ApiError(404, "Category not found.", "CATEGORY_NOT_FOUND")
+def create_product(
+    db: Session,
+    payload: ProductCreateRequest,
+    *,
+    claims: TokenClaims | None = None,
+) -> ProductRead:
+    def _op(tx_db: Session) -> uuid.UUID:
+        if claims is not None:
+            revalidate_actor(tx_db, claims=claims, require_admin=True)
+        category = tx_db.get(Category, payload.category_id)
+        if category is None:
+            raise ApiError(404, "Category not found.", "CATEGORY_NOT_FOUND")
 
-    _ensure_unique_sku_and_barcode(db, sku=payload.sku, barcode=payload.barcode)
+        _ensure_unique_sku_and_barcode(tx_db, sku=payload.sku, barcode=payload.barcode)
 
-    product = Product(
-        name=payload.name,
-        sku=payload.sku,
-        barcode=payload.barcode,
-        barcode_source=payload.barcode_source,
-        category_id=payload.category_id,
-        brand=payload.brand,
-        colour=payload.colour,
-        size=payload.size,
-        hsn_code=payload.hsn_code,
-        tax_rate=payload.tax_rate,
-        tax_mode_override=payload.tax_mode_override,
-        image_url=payload.image_url,
-        purchase_price=payload.purchase_price,
-        selling_price=payload.selling_price,
-        stock_quantity=payload.stock_quantity,
-        reorder_threshold=payload.reorder_threshold,
-        is_active=True,
-        is_demo=False,
-    )
-    db.add(product)
+        product = Product(
+            name=payload.name,
+            sku=payload.sku,
+            barcode=payload.barcode,
+            barcode_source=payload.barcode_source,
+            category_id=payload.category_id,
+            brand=payload.brand,
+            colour=payload.colour,
+            size=payload.size,
+            hsn_code=payload.hsn_code,
+            tax_rate=payload.tax_rate,
+            tax_mode_override=payload.tax_mode_override,
+            image_url=payload.image_url,
+            purchase_price=payload.purchase_price,
+            purchase_price_exact=q4(payload.purchase_price),
+            selling_price=payload.selling_price,
+            stock_quantity=payload.stock_quantity,
+            reorder_threshold=payload.reorder_threshold,
+            is_active=True,
+            is_demo=False,
+        )
+        tx_db.add(product)
+        tx_db.flush()
+        return product.id
+
     try:
-        db.commit()
+        prod_id = run_in_write_transaction(db, _op)
     except IntegrityError as exc:
-        db.rollback()
         raise ApiError(409, "Product SKU or barcode conflict.", "DUPLICATE_PRODUCT") from exc
 
-    db.refresh(product)
-    product.category = category
-    return to_product_read(product)
+    created = get_product_or_404(db, prod_id)
+    return to_product_read(created)
 
 
 def update_product(
@@ -191,73 +212,101 @@ def update_product(
     product_id: uuid.UUID,
     payload: ProductUpdateRequest,
     *,
-    is_admin: bool,
+    is_admin: bool | None = None,
+    claims: TokenClaims | None = None,
 ) -> ProductRead:
-    product = get_product_or_404(db, product_id)
-    updates = payload.model_dump(exclude_unset=True)
+    def _op(tx_db: Session) -> bool:
+        admin_flag = bool(is_admin)
+        if claims is not None:
+            actor = revalidate_actor(tx_db, claims=claims, require_admin=False)
+            admin_flag = actor.role == "admin"
 
-    sensitive_fields = {
-        "purchase_price",
-        "selling_price",
-        "is_active",
-        "tax_rate",
-        "tax_mode_override",
-        "hsn_code",
-    }
-    if not is_admin and any(field in updates for field in sensitive_fields):
-        raise ApiError(
-            403,
-            "Only admins can modify product pricing, tax configuration, or activation status.",
-            "FORBIDDEN",
+        stmt = select(Product).where(Product.id == product_id).execution_options(populate_existing=True)
+        if tx_db.get_bind().dialect.name == "postgresql":
+            stmt = stmt.with_for_update(of=Product)
+        product = tx_db.scalar(stmt)
+        if product is None:
+            raise ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND")
+
+        updates = payload.model_dump(exclude_unset=True)
+        sensitive_fields = {
+            "purchase_price",
+            "selling_price",
+            "is_active",
+            "tax_rate",
+            "tax_mode_override",
+            "hsn_code",
+        }
+        if not admin_flag and any(field in updates for field in sensitive_fields):
+            raise ApiError(
+                403,
+                "Only admins can modify product pricing, tax configuration, or activation status.",
+                "FORBIDDEN",
+            )
+
+        if "category_id" in updates and updates["category_id"] is not None:
+            category = tx_db.get(Category, updates["category_id"])
+            if category is None:
+                raise ApiError(404, "Category not found.", "CATEGORY_NOT_FOUND")
+
+        next_sku = updates.get("sku", product.sku)
+        next_barcode = updates.get("barcode", product.barcode)
+        _ensure_unique_sku_and_barcode(
+            tx_db,
+            sku=next_sku,
+            barcode=next_barcode,
+            exclude_product_id=product.id,
         )
 
-    if "category_id" in updates and updates["category_id"] is not None:
-        category = db.get(Category, updates["category_id"])
-        if category is None:
-            raise ApiError(404, "Category not found.", "CATEGORY_NOT_FOUND")
+        next_purchase = updates.get("purchase_price", product.purchase_price)
+        next_selling = updates.get("selling_price", product.selling_price)
+        if next_selling < next_purchase:
+            raise ApiError(
+                422,
+                "Selling price must be at least equal to purchase price.",
+                "INVALID_PRICING",
+                [
+                    {
+                        "field": "sellingPrice",
+                        "message": "Selling price must be at least equal to purchase price.",
+                    }
+                ],
+            )
 
-    next_sku = updates.get("sku", product.sku)
-    next_barcode = updates.get("barcode", product.barcode)
-    _ensure_unique_sku_and_barcode(
-        db,
-        sku=next_sku,
-        barcode=next_barcode,
-        exclude_product_id=product.id,
-    )
+        for key, value in updates.items():
+            if isinstance(value, str):
+                value = value.strip()
+            setattr(product, key, value)
+        if "purchase_price" in updates and updates["purchase_price"] is not None:
+            product.purchase_price_exact = q4(updates["purchase_price"])
 
-    next_purchase = updates.get("purchase_price", product.purchase_price)
-    next_selling = updates.get("selling_price", product.selling_price)
-    if next_selling < next_purchase:
-        raise ApiError(
-            422,
-            "Selling price must be at least equal to purchase price.",
-            "INVALID_PRICING",
-            [
-                {
-                    "field": "sellingPrice",
-                    "message": "Selling price must be at least equal to purchase price.",
-                }
-            ],
-        )
-
-    for key, value in updates.items():
-        if isinstance(value, str):
-            value = value.strip()
-        setattr(product, key, value)
+        tx_db.flush()
+        return admin_flag
 
     try:
-        db.commit()
+        effective_is_admin = run_in_write_transaction(db, _op)
     except IntegrityError as exc:
-        db.rollback()
         raise ApiError(409, "Product update violated uniqueness or pricing constraints.", "CONFLICT") from exc
 
-    refreshed = get_product_or_404(db, product.id)
-    return to_product_read(refreshed, include_cost=is_admin)
+    refreshed = get_product_or_404(db, product_id)
+    return to_product_read(refreshed, include_cost=effective_is_admin)
 
 
-def deactivate_product(db: Session, product_id: uuid.UUID) -> ProductRead:
-    product = get_product_or_404(db, product_id)
-    product.is_active = False
-    db.commit()
-    refreshed = get_product_or_404(db, product.id)
+def deactivate_product(
+    db: Session,
+    product_id: uuid.UUID,
+    *,
+    claims: TokenClaims | None = None,
+) -> ProductRead:
+    def _op(tx_db: Session) -> None:
+        if claims is not None:
+            revalidate_actor(tx_db, claims=claims, require_admin=True)
+        product = tx_db.get(Product, product_id, populate_existing=True)
+        if product is None:
+            raise ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND")
+        product.is_active = False
+        tx_db.flush()
+
+    run_in_write_transaction(db, _op)
+    refreshed = get_product_or_404(db, product_id)
     return to_product_read(refreshed, include_cost=True)

@@ -1,6 +1,11 @@
-import { app, type BrowserWindow, session } from 'electron'
+import { app, type BrowserWindow, safeStorage, session } from 'electron'
 import * as path from 'node:path'
-import { readOptionalDesktopDatabaseUrl, resolveDesktopAppPaths } from './app-paths'
+import {
+  loadOrCreateDpapiJwtSecret,
+  readActiveEnvironment,
+  readOptionalDesktopDatabaseUrl,
+  resolveDesktopAppPaths,
+} from './app-paths'
 import { BackendManager } from './backend-manager'
 import { registerDesktopIpcHandlers } from './ipc-handlers'
 import { buildDesktopApplicationMenu } from './menu'
@@ -100,6 +105,7 @@ async function bootstrapDesktop(): Promise<void> {
     : path.resolve(__dirname, '..', '..', 'backend')
 
   const explicitDbUrl = readOptionalDesktopDatabaseUrl(appPaths.config)
+  const initialEnv = readActiveEnvironment(appPaths.config)
 
   backendManager = new BackendManager({
     isPackaged: app.isPackaged,
@@ -108,6 +114,13 @@ async function bootstrapDesktop(): Promise<void> {
     logFilePath: path.join(appPaths.logs, 'desktop-backend.log'),
     allowedUiOrigin: uiOrigin,
     databaseUrl: app.isPackaged ? explicitDbUrl : explicitDbUrl || undefined,
+    activeEnvironment: initialEnv,
+    jwtSecretProvider: (env) =>
+      loadOrCreateDpapiJwtSecret({
+        configDir: appPaths.config,
+        activeEnvironment: env,
+        safeStorage,
+      }),
     onStatusChange: (status) => {
       activeApiOrigin = status.apiOrigin
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -141,7 +154,12 @@ async function bootstrapDesktop(): Promise<void> {
   buildDesktopApplicationMenu({
     getMainWindow: () => mainWindow,
     onRestartBackend: () => {
-      void backendManager?.start()
+      void (async () => {
+        const next = await backendManager?.start()
+        if (next?.phase === 'ready' && mainWindow && !mainWindow.isDestroyed()) {
+          await mainWindow.loadURL(uiOrigin)
+        }
+      })()
     },
   })
 

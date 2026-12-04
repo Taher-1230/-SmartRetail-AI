@@ -1,9 +1,10 @@
-# SmartRetail AI — FastAPI REST API Contract (Through Day 3)
+# SmartRetail AI — FastAPI REST API Contract (Through Day 5)
 
-**Base URL:** `http://localhost:8000` (`VITE_API_BASE_URL` in `frontend/.env.example`)  
-**Authentication:** Expiring HS256 JWT stored in `HttpOnly` cookie (`smartretail_access_token`) with `Authorization: Bearer <token>` support.  
+**Web Base URL:** `http://localhost:8000` (`VITE_API_BASE_URL` in `frontend/.env.example`)  
+**Desktop Loopback URL:** Dynamic `http://127.0.0.1:<free_port>` protected by per-launch `X-SmartRetail-Desktop-Token` (Main ↔ FastAPI only) and `/health?nonce=...` HMAC proof (`X-SmartRetail-Desktop-Proof`).  
+**Authentication:** Signed HS256 JWT (`tv` / `token_version` + `env` claims) in `HttpOnly` `SameSite=Lax` cookie (`smartretail_access_token`), backed by Windows DPAPI key storage in desktop mode.  
 **CSRF Protection:** Cookie-authenticated `POST` / `PUT` / `PATCH` / `DELETE` requests validate `Origin` / `Referer` against `CORS_ORIGINS` (`backend/app/main.py`).  
-**JSON Naming:** CamelCase aliases (`sellingPrice`, `taxRate`, `grossProfit`, etc.).
+**JSON Naming:** CamelCase aliases (`sellingPrice`, `taxRate`, `grossProfit`, `setupCompleted`, etc.).
 
 ---
 
@@ -85,3 +86,26 @@
   - `products` & `inventory`: Accessible to authenticated users (`purchasePrice` / `costValue` masked for `employee`)
   - `sales` & `purchases`: Admin Only (`403 FORBIDDEN` for `employee`)
   - Formula-injection sanitization applied to exported spreadsheet string cells.
+
+---
+
+## 7. Day 5 Offline System, Onboarding, Recovery & Backup Endpoints
+
+### System & First-Time Setup
+- `GET /api/system/status` *(Unauthenticated loopback/local status)* → Returns `{ mode, activeEnvironment, databaseDialect, databaseStatus: "ready" | "needs_setup" | "recovery_required" | "unconfigured" | "maintenance", setupCompleted, hasAdmin, schemaVersion, dbPath, errorCode, message, recoveryEnabled, recoverableBackups[] }`.
+- `POST /api/setup/complete` → Atomically creates `store_settings`, default categories, primary `admin` user, updates `db-state.json`, sets signed session cookie, and returns `{ storeSettings, adminUser, recoveryCode, warning }`. Rejects repeat calls with `409 ALREADY_INITIALIZED`.
+
+### Offline Authentication Security & Recovery
+- `POST /api/auth/login` → Rate-limited (`10` failures / `5 min` → `429 RATE_LIMITED`).
+- `POST /api/auth/change-password` *(Authenticated)* → Verifies `currentPassword`, updates password, bumps `token_version` cleanly, re-issues fresh cookie.
+- `POST /api/auth/recover-password` *(Enabled only when `SMARTRETAIL_ALLOW_LOCAL_RECOVERY=1`)* → Rate-limited (`5` failures / `15 min` → `429`), constant-shape `401` on invalid email or recovery code, revokes older sessions (`token_version += 1`), and rotates to a brand-new single-use recovery code.
+- `POST /api/auth/regenerate-recovery-code` *(Admin Only)* → Verifies current email + password and rotates recovery code.
+
+### SQLite Backups & Verification (`backend/app/routers/backups.py`)
+- `GET /api/backups` *(Admin Only)* → Lists managed backup snapshots, SHA-256 verification status, record counts, and backup policy.
+- `POST /api/backups` *(Admin Only)* → Creates hot Online Backup snapshot (and copies to optional `externalDir` if valid).
+- `POST /api/backups/verify` *(Admin Only)* → Strictly scoped to managed backup filenames inside AppData `backups/`; verifies checksum, SQLite header, integrity, schema, and `db_instance_id`.
+- `POST /api/backups/restore` *(Admin Only, `RESTORE` confirmation required)* → Programmatic HTTP staged restore fallback; desktop GUI uses Electron Main exclusive IPC (`desktop:restoreBackupExclusive` → `desktop_entry.py --restore-file`) which stops Uvicorn cleanly before swapping.
+
+### Business Insights *(Day 4)*
+- `GET /api/insights?range=7d|30d|90d|all&excludeDemo=true|false` *(Authenticated; margins/profit masked for `employee`)* → Real SQL restock alerts, fast/slow movers, and category margins.

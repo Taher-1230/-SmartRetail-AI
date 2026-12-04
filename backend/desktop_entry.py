@@ -1,16 +1,19 @@
-"""Dedicated desktop launcher for FastAPI + Uvicorn (packaged PyInstaller or dev venv).
+"""Dedicated desktop launcher and offline maintenance CLI for FastAPI + Uvicorn.
 
-Security guarantees:
+Security & Offline Guarantees:
 - Binds strictly to loopback (127.0.0.1 / ::1).
 - Never reads DB credentials, JWT secrets, or launch tokens from CLI arguments.
-- Requires valid SMARTRETAIL_DESKTOP_MODE, SMARTRETAIL_DESKTOP_TOKEN, and JWT_SECRET_KEY in env.
-- Redirects sanitized rotating logs into the environment-separated AppData directory.
+- Automatically initializes/migrates local SQLite DB in %LOCALAPPDATA% unless DATABASE_URL overrides.
+- Supports exclusive-process backup verification (--verify-backup) and atomic restore (--restore-file).
+- Redirects sanitized rotating logs into environment-separated AppData logs/backend.log.
 """
 
 import argparse
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+from pathlib import Path
 import re
 import sys
 
@@ -21,6 +24,7 @@ SECRET_PATTERNS = [
     re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE),
     re.compile(r"(smartretail_access_token=)[^\s;]+", re.IGNORECASE),
     re.compile(r"(x-smartretail-desktop-token[:=]\s*)[^\s'\"]+", re.IGNORECASE),
+    re.compile(r"SR-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", re.IGNORECASE),
 ]
 
 
@@ -65,7 +69,60 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="SmartRetail Desktop Backend Entry")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--verify-backup", default="")
+    parser.add_argument("--restore-file", default="")
+    parser.add_argument("--allow-different-instance", action="store_true")
     args = parser.parse_args(argv)
+
+    if getattr(sys, "frozen", False):
+        os.environ["SMARTRETAIL_IGNORE_DOTENV"] = "1"
+        os.environ.setdefault("APP_ENV", "production")
+
+    if args.verify_backup or args.restore_file:
+        from app.config import get_settings
+        from app.utils.app_paths import resolve_app_data_paths
+
+        get_settings.cache_clear()
+        settings = get_settings()
+        app_paths = resolve_app_data_paths(
+            app_env=settings.app_env,
+            desktop_mode=settings.desktop_mode,
+            explicit_root=settings.desktop_data_dir,
+            active_env=settings.active_env,
+        )
+
+        # Exclusive CLI verification / restore utilities invoked safely by Electron Main while server is stopped
+        if args.verify_backup:
+            from app.services.backup_service import verify_backup_candidate
+
+            res = verify_backup_candidate(
+                backup_file=Path(args.verify_backup),
+                staging_dir=app_paths.staging,
+                expected_environment=settings.active_env,
+            )
+            sys.stdout.write(json.dumps(res.model_dump(by_alias=True)) + "\n")
+            return 0 if res.valid else 1
+
+        from app.services.backup_service import execute_staged_atomic_restore
+        from app.utils.errors import ApiError
+
+        try:
+            res = execute_staged_atomic_restore(
+                target_db=app_paths.db_file,
+                backup_file=Path(args.restore_file),
+                paths=app_paths,
+                expected_environment=settings.active_env,
+                allow_different_instance=args.allow_different_instance,
+                invalidate_sessions=True,
+            )
+            sys.stdout.write(json.dumps(res.model_dump(by_alias=True)) + "\n")
+            return 0
+        except ApiError as exc:
+            sys.stderr.write(json.dumps({"detail": exc.message, "code": exc.code}) + "\n")
+            return 1
+        except Exception as exc:
+            sys.stderr.write(json.dumps({"detail": str(exc), "code": "RESTORE_FAILED"}) + "\n")
+            return 1
 
     if args.host not in {"127.0.0.1", "::1"}:
         sys.stderr.write("Refusing non-loopback host binding in desktop mode.\n")
@@ -74,10 +131,6 @@ def main(argv: list[str] | None = None) -> int:
     if not (1024 <= args.port <= 65535):
         sys.stderr.write("Port must be between 1024 and 65535.\n")
         return 2
-
-    if getattr(sys, "frozen", False):
-        os.environ["SMARTRETAIL_IGNORE_DOTENV"] = "1"
-        os.environ.setdefault("APP_ENV", "production")
 
     desktop_token = os.environ.get("SMARTRETAIL_DESKTOP_TOKEN", "")
     jwt_secret = os.environ.get("JWT_SECRET_KEY", "")
@@ -97,10 +150,23 @@ def main(argv: list[str] | None = None) -> int:
         app_env=settings.app_env,
         desktop_mode=settings.desktop_mode,
         explicit_root=settings.desktop_data_dir,
+        active_env=settings.active_env,
     )
+
     _configure_logging(str(app_paths.logs / "backend.log"))
 
+    from app.services import backup_service, sqlite_bootstrap
+    from app.database import open_tracked_session
     from app.main import app
+
+    boot = sqlite_bootstrap.inspect_runtime_bootstrap_status()
+    app.state.bootstrap_status = boot
+    if boot.database_status == "ready" and boot.database_dialect == "sqlite":
+        db = open_tracked_session()
+        try:
+            backup_service.maybe_run_catchup_backup(db, app_paths, app_paths.db_file)
+        finally:
+            db.close()
 
     config = uvicorn.Config(
         app,
