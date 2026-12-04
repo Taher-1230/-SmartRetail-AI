@@ -10,6 +10,7 @@ import {
   ClipboardList,
   FileChartColumn,
   FileText,
+  HardDrive,
   LineChart,
   Package,
   Receipt,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { useApp } from '@/hooks/useApp'
+import { desktopBridge } from '@/runtime/desktopBridge'
 import { cn } from '@/utils/cn'
 
 const NAV_ITEMS = [
@@ -40,6 +42,7 @@ const NAV_ITEMS = [
   { group: 'Business', label: 'Cash Register', to: '/cash-register', icon: Banknote, adminOnly: false },
   { group: 'Analytics', label: 'Financial Reports', to: '/financial-reports', icon: FileChartColumn, adminOnly: true },
   { group: 'System', label: 'Settings', to: '/settings', icon: Settings, adminOnly: false },
+  { group: 'System', label: 'Backup and Restore', to: '/backups', icon: HardDrive, adminOnly: true },
 ] as const
 
 interface SidebarProps {
@@ -122,7 +125,7 @@ export function Sidebar({
           {groups.map((group) => (
             <div key={group} role="group" aria-label={group} className="space-y-1">
               {!collapsed && <p className="px-3 text-xs font-semibold text-slate-400">{group}</p>}
-              {NAV_ITEMS.filter((item) => item.group === group && (!item.adminOnly || isAdmin)).map((item) => {
+              {NAV_ITEMS.filter((item) => item.group === group && (!item.adminOnly || isAdmin) && (item.to !== '/backups' || desktopBridge.isDesktop())).map((item) => {
             const Icon = item.icon
             return (
               <NavLink

@@ -10,7 +10,7 @@ SmartRetail is Janta Creation's offline-first retail application. Day 5 is the W
 | `backend/` | FastAPI routers, Pydantic schemas, SQLAlchemy models, and service-layer business rules. `app/database.py` owns engine selection, sessions, and write transactions. `alembic/versions/` is the versioned schema for SQLite and PostgreSQL. |
 | `desktop/` | Electron Main manages the loopback API process, local UI server, native dialogs, printing, and a typed IPC allowlist. The preload exports the bridge to the sandboxed renderer. Keep Main and renderer responsibilities separate. |
 | `scripts/` | Windows development, PyInstaller backend freezing, and Electron Builder NSIS installer packaging. |
-| `docs/` | API and schema reference, workflow guides, and verification reports. Use `docs/DAY5_TEST_REPORT.md` for observed results and remaining acceptance work. |
+| `docs/` | API and schema reference, workflow guides, and verification reports. Use `docs/DAY6_TEST_REPORT.md` for current observations and remaining acceptance work. |
 | `ml/` | Deferred machine learning scope. Business Insights uses actual SQL data. |
 
 Web mode uses PostgreSQL via `DATABASE_URL` and psycopg. Packaged Real Store mode defaults to managed local SQLite. Desktop Demo Mode always uses a separate managed SQLite database, even when Real Store has an explicit database override. The normal roots are `%LOCALAPPDATA%\SmartRetail\app` for installed builds and `%LOCALAPPDATA%\SmartRetail\dev` for unpackaged builds. Managed Real Store data is in `data\smartretail.db` and demo data in `demo\data\smartretail_demo.db`. Database backups and staging stay within their respective environments. JWT signing keys are stored separately using Windows DPAPI.
@@ -41,7 +41,7 @@ For web development, provision a disposable PostgreSQL database. Create an untra
 
 ## Regression checks
 
-Run from the root. Pytest uses in-memory SQLite and temporary file-backed SQLite. It also tests PostgreSQL schema guards. The frontend runs Vitest with jsdom and mocked HTTP. The desktop Vitest suite runs in Node.
+Run from the root. Day 6 was verified with pytest 9.2.0. Pytest uses in-memory SQLite and temporary file-backed SQLite. It also tests PostgreSQL schema guards. The frontend runs Vitest with jsdom and mocked HTTP. The desktop Vitest suite runs in Node.
 
 ```powershell
 powershell -NoProfile -Command {
@@ -72,7 +72,7 @@ py -3.14 -m venv backend\.venv-pack
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 ```
 
-The script writes to `frontend/dist/`, `backend/dist/smartretail-backend/`, `desktop/dist/`, and `desktop/dist-installer/`. It refreshes previous generated output in those paths. The NSIS x64 installer and SHA-256 sidecar are release artifacts. Verify that the packaged resource trees exclude local configuration, logs, tests, backups, and database files. Exercise the packaged application with a fresh root or isolated Windows account. Preserve AppData on upgrade and uninstall.
+The script writes to `frontend/dist/`, `backend/dist/smartretail-backend/`, `desktop/dist/`, and `desktop/dist-installer/`. It refreshes generated bundles and retains versioned installers. The NSIS x64 installer and SHA-256 sidecar are release artifacts. Verify that the packaged resource trees exclude local configuration, logs, tests, backups, and database files. Exercise the packaged application with a fresh root or isolated Windows account. Preserve AppData on upgrade and uninstall.
 
 ## Coding conventions
 
@@ -102,4 +102,4 @@ The desktop backend owns `data/ledger.lock` before initializing or opening a man
 
 Migrate supported v0.2.2 backups on detached copies. The original backup checksum binds restore authorization and the detached copy's post-migration checksum binds the replacement. Keep the restore progress file, candidate, and safety snapshot consistent across crashes. Use SQLite to checkpoint WAL and leave uncertain sidecars in place. Compare durable digests before reconciling any interrupted swap. Rotate the persisted session epoch before replacing the database. The [restore state machine](docs/BACKUP_RESTORE_GUIDE.md) documents the ordering.
 
-For live PostgreSQL parity, use `backend/tests/test_postgresql_sqlite_parity.py` with `SMARTRETAIL_PARITY_PG_URL` set to a dedicated loopback database created solely for the test. The database name must match `smartretail_parity_<12 hex digits>` and the role must be `smartretail_test`. The suite checks a generated schema and compares exact Decimal totals. Use the [Day 5 report](docs/DAY5_TEST_REPORT.md) for packaged verification.
+For live PostgreSQL parity, use `backend/tests/test_postgresql_sqlite_parity.py` with `SMARTRETAIL_PARITY_PG_URL` set to a dedicated loopback database created solely for the test. The database name must match `smartretail_parity_<12 hex digits>` and the role must be `smartretail_test`. The suite checks a generated schema and compares exact Decimal totals. Use the [Day 6 test report](docs/DAY6_TEST_REPORT.md) and the packaged smoke command in [tests/README.md](tests/README.md).

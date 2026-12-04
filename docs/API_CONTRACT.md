@@ -1,4 +1,4 @@
-# SmartRetail AI — FastAPI REST API Contract (Through Day 5)
+# SmartRetail AI — FastAPI REST API Contract (Through Day 6)
 
 **Web Base URL:** `http://localhost:8000` (`VITE_API_BASE_URL` in `frontend/.env.example`)  
 **Desktop Loopback URL:** Dynamic `http://127.0.0.1:<free_port>` protected by per-launch `X-SmartRetail-Desktop-Token` (Main ↔ FastAPI only) and `/health?nonce=...` HMAC proof (`X-SmartRetail-Desktop-Proof`).  
@@ -7,6 +7,27 @@
 **JSON Naming:** CamelCase aliases (`sellingPrice`, `taxRate`, `grossProfit`, `setupCompleted`, etc.).
 
 ---
+
+## Day 6 business endpoints
+
+| Route | Operation |
+| --- | --- |
+| `GET/POST /api/customers`, `GET/PUT /api/customers/{id}` | Search, create, read, and administer credit and profile details. |
+| `GET/PUT /api/finance/settings` | Administrator credit, discount and employee operation settings. |
+| `GET/POST /api/finance/reconciliation` | Administrator history and verified balances for one purchase or customer. |
+| `GET /api/customers/{id}/statement`, `POST /api/customers/{id}/collections` | Date-filtered history and allocated collection receipt. |
+| `POST /api/sales/pricing-preview`, `POST /api/sales` | Server prices and checkout. Checkout accepts `customerId`, `payments`, an optional credit due date, and approved price or credit reasons. |
+| `POST /api/returns/{id}/refunds` | Record an eligible refund against the remaining return liability. |
+| `POST /api/purchases`, `POST /api/purchases/{id}/confirm` | Receive stock and optionally record initial tenders. `settlement.status` identifies historical unknowns. |
+| `GET /api/suppliers/{id}/statement`, `POST /api/suppliers/{id}/payments` | Supplier account, payment allocation and voucher data. |
+| `GET /api/cash-register`, `POST /api/cash-register/open`, `POST /api/cash-register/close`, `POST /api/cash-register/movements` | Cash sessions, exact expected and actual balances, and classified movements. |
+| `GET/POST /api/expense-categories`, `GET/POST /api/expenses`, `POST /api/expenses/{id}/reversals` | Categorized expense records and linked corrections. |
+| `GET/PUT /api/products/{id}/pricing` | Wholesale price, minimum quantity, tiers and MRP. Saving is administrator-only. |
+| `GET/POST /api/orders`, `GET /api/orders/{id}` | Search, prepare and read quotations and orders. |
+| `POST /api/orders/{id}/confirm`, `/ready`, `/advances`, `/cancel`, `/invoice` | Administrator transitions, reservation, advance, refund and final invoice. |
+| `GET /api/finance/report` | Administrator period income and tender flows with current balances, aging and upcoming deliveries. |
+
+Supply an `Idempotency-Key` header on Day 6 financial mutations. Reusing a key with identical inputs resolves the existing operation. A changed request for that operation and key returns `409 IDEMPOTENCY_CONFLICT`. Invoice and purchase routes retain the existing legacy request fields. Day 6 amounts are decimal strings where represented by the new response models. Business dates use ISO calendar dates in Asia/Kolkata.
 
 ## 1. Standard Error Response (`ApiErrorResponse`)
 

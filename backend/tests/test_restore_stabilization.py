@@ -55,7 +55,7 @@ def ledger_workspace(tmp_path, monkeypatch):
         reset_engine()
         auth_rate_limiter.clear_all()
         paths = resolve_desktop_app_paths()
-        env.setattr(app.state, "bootstrap_status", sqlite_bootstrap.inspect_runtime_bootstrap_status(), raising=False)
+        env.setitem(app.state._state, "bootstrap_status", sqlite_bootstrap.inspect_runtime_bootstrap_status())
         with TestClient(app) as client:
             setup = client.post(
                 "/api/setup/complete", headers=HEADERS,
@@ -224,7 +224,7 @@ def test_native_recovery_requires_backup_admin_and_supports_explicit_migration(
     else:
         paths.db_file.unlink()
     assert not sqlite_sidecars(paths.db_file)
-    monkeypatch.setattr(app.state, "bootstrap_status", sqlite_bootstrap.inspect_runtime_bootstrap_status())
+    monkeypatch.setitem(app.state._state, "bootstrap_status", sqlite_bootstrap.inspect_runtime_bootstrap_status())
     payload = {
         "backupPath": str(snapshot), "confirmationText": "RESTORE",
         "confirmMigration": destination == "new computer",

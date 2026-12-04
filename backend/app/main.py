@@ -49,7 +49,7 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.5.0",
+    version="0.3.0",
     docs_url="/api/docs" if settings.app_env != "production" and not settings.desktop_mode else None,
     redoc_url=None,
     openapi_url="/openapi.json" if settings.app_env != "production" and not settings.desktop_mode else None,

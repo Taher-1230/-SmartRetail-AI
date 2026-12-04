@@ -75,6 +75,7 @@ export function InvoicePrintModal({
     customerPhone: transaction.customerPhone ?? '',
     paymentMethod: transaction.paymentMethod === 'BankTransfer' ? 'Bank transfer' : transaction.paymentMethod,
     balanceDue: transaction.settlement?.outstanding == null ? undefined : Number(transaction.settlement.outstanding),
+    advanceApplied: transaction.advanceApplied == null ? undefined : Number(transaction.advanceApplied),
     paymentDueDate: transaction.settlement?.dueDate || undefined,
     tenderDetails: transaction.initialPayments?.map((tender) => ({
       method: tender.method === 'BankTransfer' ? 'Bank transfer' : tender.method, amount: Number(tender.amount),

@@ -6,6 +6,7 @@ import { ToastProvider } from '@/components/shared/ToastProvider'
 import { AppProvider } from '@/context/AppContext'
 import { useApp } from '@/hooks/useApp'
 import { AppLayout } from '@/layouts/AppLayout'
+import { BackupsPage } from '@/pages/BackupsPage'
 import { BusinessInsightsPage } from '@/pages/BusinessInsightsPage'
 import { CashRegisterPage } from '@/pages/CashRegisterPage'
 import { CustomersPage } from '@/pages/CustomersPage'
@@ -80,6 +81,7 @@ export function App() {
                   element={<Navigate to="/business-insights" replace />}
                 />
                 <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/backups" element={<BackupsPage />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

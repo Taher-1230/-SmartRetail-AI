@@ -5,7 +5,7 @@ $FrontendDir = Join-Path $RepoRoot "frontend"
 $DesktopDir = Join-Path $RepoRoot "desktop"
 
 Write-Host "[1/4] Building React frontend production bundle..."
-& npm --prefix $FrontendDir run build
+& npm.cmd --prefix $FrontendDir run build
 if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
 
 Write-Host "[2/4] Freezing Python FastAPI backend with PyInstaller..."
@@ -13,14 +13,14 @@ Write-Host "[2/4] Freezing Python FastAPI backend with PyInstaller..."
 if ($LASTEXITCODE -ne 0) { throw "Backend packaging failed." }
 
 Write-Host "[3/4] Compiling Electron desktop TypeScript..."
-& npm --prefix $DesktopDir run build
+& npm.cmd --prefix $DesktopDir run build
 if ($LASTEXITCODE -ne 0) { throw "Desktop TypeScript build failed." }
 
 Write-Host "[4/4] Packaging Windows NSIS x64 installer..."
 $InstallerDir = Join-Path $DesktopDir "dist-installer"
-if (Test-Path $InstallerDir) { Remove-Item -Recurse -Force $InstallerDir }
+# Electron Builder refreshes its unpacked output and retains previous versioned installers.
 
-& npm --prefix $DesktopDir run package:win
+& npm.cmd --prefix $DesktopDir run package:win
 if ($LASTEXITCODE -ne 0) { throw "electron-builder packaging failed." }
 
 $PkgJson = Get-Content (Join-Path $DesktopDir "package.json") -Raw | ConvertFrom-Json

@@ -1,4 +1,4 @@
-# SmartRetail AI — Relational Database Schema (Through Day 5)
+# SmartRetail AI — Relational Database Schema (Through Day 6)
 
 **Database Engine:** PostgreSQL (Supabase Session Pooler, TLS/SSL `sslmode=require`)  
 **ORM & Migrations:** SQLAlchemy 2.x + Alembic (`0001_initial_schema` → `0002_enable_rls_lockdown` → `0003_day3_p0_core_billing` → `0004_day3_p1_operations`)  
@@ -6,6 +6,21 @@
 **Security:** PostgreSQL Row Level Security (RLS) is enabled across all 14 `public` tables, and `anon`/`authenticated` Supabase Data API table privileges are revoked.
 
 ---
+
+## Day 6 schema
+
+| Revision | Additions |
+| --- | --- |
+| `0006_day6_finance` | Customer directory and credit defaults. Journal headers and paired postings, operation-scoped idempotency results, tender records, allocations, and administrator reconciliation revisions. Sales gain customer snapshot columns. |
+| `0007_day6_receivables` | Invoice due dates and credit approvals, exact WAC and rounded line COGS snapshots, split and credit payment labels, and return receivable reductions. |
+| `0008_day6_payables` | Confirmed purchase finance markers and due dates. Legacy confirmations have unknown settlement status until verified. |
+| `0009_day6_cash_expenses` | Cash register sessions, journal links to cash sessions and historical corrections, expense categories, and expense reversals. |
+| `0010_day6_pricing` | Product MRP and wholesale thresholds, quantity tiers, employee discount limits and immutable invoice pricing snapshots. |
+| `0011_day6_wedding_orders` | Order terms and items, advance payment links, order events, unique final invoice references and applied advance snapshots. |
+
+`journal_postings` uses one amount for its debit and credit account. A header must be sealed with at least one posting. Its source identity and reversal links are unique. A deferred foreign key ties the complete postings to the header at commit. Triggers protect posted finance, confirmed purchases, sale and return economics, closed registers, and order histories.
+
+Stock reservations count confirmed and ready order lines. Quotes, completed orders, and cancelled orders are outside that calculation. Checkout and reservation confirmation hold stable product locks inside the financial transaction.
 
 ## 1. Entity-Relationship Diagram
 

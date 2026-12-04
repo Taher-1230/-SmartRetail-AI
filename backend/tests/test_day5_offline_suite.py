@@ -491,7 +491,7 @@ def test_demo_isolation_and_missing_corrupt_cross_env_backup_protection(monkeypa
             _desktop_sqlite_env(monkeypatch, root_dir, active_env="production", token=token)
             boot_prod = sqlite_bootstrap.initialize_desktop_sqlite_if_needed()
             assert boot_prod.database_status == "needs_setup"
-            monkeypatch.setattr(main_app.state, "bootstrap_status", boot_prod, raising=False)
+            monkeypatch.setitem(main_app.state._state, "bootstrap_status", boot_prod)
 
             def fail_on_rebootstrap():
                 pytest.fail("System status must reuse the startup result.")
@@ -547,7 +547,7 @@ def test_demo_isolation_and_missing_corrupt_cross_env_backup_protection(monkeypa
             boot_missing = sqlite_bootstrap.initialize_desktop_sqlite_if_needed(prod_paths)
             assert boot_missing.database_status == "recovery_required"
             assert boot_missing.error_code == "MISSING_INITIALIZED_DATABASE"
-            monkeypatch.setattr(main_app.state, "bootstrap_status", boot_missing)
+            monkeypatch.setitem(main_app.state._state, "bootstrap_status", boot_missing)
             with TestClient(main_app) as recovery_client:
                 assert recovery_client.get("/api/system/status", headers=headers).json()["databaseStatus"] == "recovery_required"
                 denied = recovery_client.post(

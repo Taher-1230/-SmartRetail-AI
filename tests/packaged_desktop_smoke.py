@@ -2,6 +2,8 @@
 
 import argparse
 from contextlib import closing, contextmanager
+from datetime import datetime
+from decimal import Decimal
 import hashlib
 import hmac
 from http.cookiejar import CookieJar
@@ -16,6 +18,7 @@ import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+from zoneinfo import ZoneInfo
 
 from websockets.sync.client import connect
 
@@ -72,12 +75,14 @@ class LocalApi:
         self.cookies = CookieJar()
         self.client = build_opener(ProxyHandler({}), HTTPCookieProcessor(self.cookies))
 
-    def request(self, path, method="GET", body=None, *, expect=200, token=None):
+    def request(self, path, method="GET", body=None, *, expect=200, token=None, key=None):
         headers = {"X-SmartRetail-Desktop-Token": self.token}
         if not path.startswith("/_internal/"):
             headers["Origin"] = APP_ORIGIN
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        if key:
+            headers["Idempotency-Key"] = key
         binary = json.dumps(body).encode("utf-8") if body is not None else None
         if binary is not None:
             headers["Content-Type"] = "application/json"
@@ -225,20 +230,19 @@ def switch_demo(browser):
     ), "demo login after renderer reload")
 
 
-def packaged_gui_smoke(executable, data, profile):
+def packaged_gui_smoke(executable, data, profile, legacy_demo_backup):
     with packaged_electron(executable, data, profile) as browser:
         launch_login(browser, EMAIL, PASSWORD)
         cats = browser.api("/api/categories")["body"]
-        assert any(row["name"] == "Real Store 0.2.1 records" for row in cats)
+        assert any(row["name"] == "Real Store 0.2.2 records" for row in cats)
         switch_demo(browser)
         launch_login(browser, *DEMO_ADMIN)
         cats = browser.api("/api/categories")["body"]
-        assert any(row["name"] == "Demo 0.2.1 records" for row in cats)
-        assert all(row["name"] != "Real Store 0.2.1 records" for row in cats)
-        backup = browser.api("/api/backups", "POST", {})
-        assert backup["status"] == 201
+        assert any(row["name"] == "Demo 0.2.2 records" for row in cats)
+        assert all(row["name"] != "Real Store 0.2.2 records" for row in cats)
+        assert browser.api("/api/orders")["status"] == 200
         assert browser.api("/api/categories", "POST", {"name": "Post-snapshot packaged change"})["status"] == 201
-        restore = "window.smartretailDesktop.restoreBackupExclusive({source:'internal',filename:" + json.dumps(backup["body"]["filename"]) + ",confirmPhrase:'RESTORE'})"
+        restore = "window.smartretailDesktop.restoreBackupExclusive({source:'internal',filename:" + json.dumps(legacy_demo_backup) + ",confirmPhrase:'RESTORE'})"
         assert browser.api("/api/auth/logout", "POST")["status"] == 204
         unavailable = browser.eval(restore)
         assert not unavailable["ok"], unavailable.get("error")
@@ -258,7 +262,7 @@ def packaged_gui_smoke(executable, data, profile):
         launch_login(browser, *DEMO_ADMIN)
         cats = browser.api("/api/categories")["body"]
         assert all(row["name"] != "Post-snapshot packaged change" for row in cats)
-        assert any(row["name"] == "Demo 0.2.1 records" for row in cats)
+        assert any(row["name"] == "Demo 0.2.2 records" for row in cats)
 
 
 def main():
@@ -274,6 +278,14 @@ def main():
         data = disposable / "backend"
         with packaged_backend(compiled, data) as api:
             api.setup()
+            today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+            api.request("/api/finance/settings", "PUT", {"cashTrackingEnabled": True})
+            api.request("/api/cash-register/open", "POST", {"openingBalance": "1000.00"}, expect=201, key="register")
+            categories, _ = api.request("/api/expense-categories")
+            api.request("/api/expenses", "POST", {
+                "categoryId": categories[0]["id"], "effectiveDate": today, "method": "Cash",
+                "amount": "300.00", "description": "Packaged smoke expense",
+            }, expect=201, key="expense")
             snapshot, _ = api.request("/api/backups", "POST", {}, expect=201)
             api.add_category("Change after compiled snapshot")
             old_session = next(cookie.value for cookie in api.cookies if cookie.name == "smartretail_access_token")
@@ -284,21 +296,57 @@ def main():
             api.login(EMAIL, PASSWORD)
             categories, _ = api.request("/api/categories")
             assert all(row["name"] != "Change after compiled snapshot" for row in categories)
-        print("Compiled 0.2.2 backend: health proof, restore, session revocation, relogin and graceful exit passed.")
+            finance, _ = api.request("/api/finance/report")
+            assert Decimal(finance["operatingExpenses"]) == 300
+            assert Decimal(finance["expectedPhysicalCash"]) == 700
+            assert restore["recordCounts"]["expenses"] == restore["recordCounts"]["cash_sessions"] == 1
+        print("Compiled 0.3.0 backend passed health proof, financial posting, authenticated restore and session revocation.")
 
         upgrade_data = disposable / "upgrade"
         with packaged_backend(previous, upgrade_data) as legacy:
             legacy.setup()
-            legacy.add_category("Real Store 0.2.1 records")
+            category, _ = legacy.request("/api/categories", "POST", {"name": "Real Store 0.2.2 records"}, expect=201)
+            product, _ = legacy.request("/api/products", "POST", {
+                "name": "Legacy packaged bag", "sku": "SMOKE022", "barcode": "SMOKE022",
+                "categoryId": category["id"], "brand": "Fixture", "colour": "Black", "size": "Medium",
+                "sellingPrice": "1500", "purchasePrice": "1000", "stockQuantity": 0, "reorderThreshold": 2,
+            }, expect=201)
+            supplier, _ = legacy.request("/api/suppliers", "POST", {"name": "Packaged supplier"}, expect=201)
+            legacy.request("/api/purchases", "POST", {
+                "supplierId": supplier["id"], "purchaseDate": today, "confirmImmediately": True,
+                "items": [{"productId": product["id"], "quantityReceived": 10, "unitPurchaseCost": "1000"}],
+            }, expect=201)
+            old_sale, _ = legacy.request("/api/sales", "POST", {
+                "paymentMethod": "UPI", "items": [{"productId": product["id"], "quantity": 2}],
+            }, expect=201)
+            legacy_real_backup, _ = legacy.request("/api/backups", "POST", {}, expect=201)
         with packaged_backend(previous, upgrade_data, "demo") as legacy:
             legacy.login(*DEMO_ADMIN)
-            legacy.add_category("Demo 0.2.1 records")
-        packaged_gui_smoke(unpacked / "SmartRetail.exe", upgrade_data, disposable / "chromium")
+            legacy.add_category("Demo 0.2.2 records")
+            legacy_demo_backup, _ = legacy.request("/api/backups", "POST", {}, expect=201)
+        assert legacy_real_backup["schemaVersion"] == legacy_demo_backup["schemaVersion"] == "0005_day5_sqlite_and_offline_ops"
+
+        packaged_gui_smoke(unpacked / "SmartRetail.exe", upgrade_data, disposable / "chromium", legacy_demo_backup["filename"])
+        with packaged_backend(compiled, upgrade_data) as api:
+            api.login(EMAIL, PASSWORD)
+            read, _ = api.request("/api/sales/" + old_sale["id"])
+            assert read["invoiceNumber"] == old_sale["invoiceNumber"] and read["totalAmount"] == 3000
+            purchases, _ = api.request("/api/purchases")
+            assert purchases[0]["settlement"]["status"] == "UNKNOWN"
+            restore, _ = api.request("/api/backups/restore", "POST", {
+                "filePath": legacy_real_backup["filename"], "confirmationText": "RESTORE",
+            })
+            assert restore["requiresRelogin"] and restore["schemaVersion"] == "0011_day6_wedding_orders"
+            assert restore["recordCounts"]["sales"] == 1 and restore["recordCounts"]["payments"] == 0
+            api.login(EMAIL, PASSWORD)
+            catalog, _ = api.request("/api/products")
+            assert catalog["items"][0]["stockQuantity"] == 8
         for database in (upgrade_data / "data" / "smartretail.db", upgrade_data / "demo" / "data" / "smartretail_demo.db"):
             with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as connection:
                 assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        print("Packaged Electron: 0.2.1 ledger upgrade, production/demo persistence, unauthorized restore denial,")
-        print("authorized native restore, relaunch login, and SQLite integrity passed.")
+        print("Packaged Electron passed actual v0.2.2 ledger upgrade, isolated Real Store and Demo persistence,")
+        print("authorized native restore of a v0.2.2 snapshot, relaunch login, and SQLite integrity.")
+        print("Compiled HTTP restore of a v0.2.2 snapshot preserved stock and historical invoice data.")
 
 
 if __name__ == "__main__":

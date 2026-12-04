@@ -52,6 +52,14 @@ Defined and verified in `backend/app/services/purchase_service.py` and `backend/
 
 ---
 
+## Day 6 journal and costing
+
+Each posted debit and credit share the exact same positive paise amount. The journal separates tender, receivable, payable, advance, GST, revenue, COGS and expense accounts. Reversals use the original amount and exchange the debit and credit accounts. Financial reports scale integer sums once and compare equivalent PostgreSQL `NUMERIC` values.
+
+New sales snapshot four-decimal unit cost and the rounded line COGS. Partial returns use cumulative proportional calculation to allocate the original paise remainder. Resellable returns blend their original unit cost into current inventory WAC. Purchase valuation differences after WAC rounding use the cost rounding account. Inventory valuation sums current four-decimal unit costs times physical quantities and rounds the result to paise.
+
+Quotation prices, tax and discounts are preserved when converting an order. The conversion uses the actual inventory cost at fulfillment. Customer advances remain liabilities until applied or refunded, and the invoice stores the applied amount.
+
 ## 4. Travel Bag regression and historical parity result
 
 The checked-in SQLite test purchases 20 bags at ₹1,000, sells 3 at ₹1,500, and accepts one resellable return. The earlier Day 5 report recorded the same results on temporary PostgreSQL. The current review reran the SQLite case.

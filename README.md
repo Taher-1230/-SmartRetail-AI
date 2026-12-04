@@ -11,7 +11,7 @@ SmartRetail-AI/
 ├── backend/      # FastAPI + SQLAlchemy 2.x + Alembic + Offline SQLite (WAL/BEGIN IMMEDIATE) + PostgreSQL web support
 ├── scripts/      # PowerShell desktop dev/build/packaging scripts & Windows icon generator
 ├── ml/           # Demand forecasting & market basket models (Postponed until genuine shop data collection)
-├── docs/         # Architecture, Days 1–5 reports, SQLite/financial/backup/setup guides & retail SOPs
+├── docs/         # Architecture, Days 1–6 reports, SQLite/financial/backup/setup guides & retail SOPs
 ├── README.md
 └── .gitignore
 ```
@@ -35,7 +35,7 @@ SmartRetail-AI/
 ### Day 4 Windows Desktop Application
 - **Electron 45 Desktop Shell (`desktop/`)**: Dedicated sandboxed renderer (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), loopback static UI server with offline CSP (`default-src 'self'`), zero Google Fonts CDNs, persistent clamped window bounds, and separated `%LOCALAPPDATA%\SmartRetail\{dev|test|app}` directories.
 - **Loopback Mutual Security**: Per-launch CSPRNG `SMARTRETAIL_DESKTOP_TOKEN` confined strictly to Electron Main + FastAPI env, injected on main-window backend requests only, paired with `/health?nonce=<hex>` HMAC-SHA256 `X-SmartRetail-Desktop-Proof` verification and protected `POST /_internal/shutdown`.
-- **Reproducible Packaging (`scripts/build-desktop.ps1`)**: Isolated `backend/.venv-pack` (`pyinstaller==6.22.3` on Python `3.14.3`) builds `backend/dist/smartretail-backend/smartretail-backend.exe` and `electron-builder` outputs `desktop/dist-installer/SmartRetail-Setup-0.2.2.exe` (with `.sha256`) without bundling `.env` or private databases.
+- **Reproducible Packaging (`scripts/build-desktop.ps1`)**: Isolated `backend/.venv-pack` (`pyinstaller==6.22.3` on Python `3.14.3`) builds `backend/dist/smartretail-backend/smartretail-backend.exe` and `electron-builder` writes a versioned installer and checksum under `desktop/dist-installer/` without bundling `.env` or private databases.
 - **Database-Backed Business Insights (`GET /api/insights`, `BusinessInsightsPage`)**: Replaces simulated AI heuristics with real SQL restock alerts, fast/slow-moving products (`slowMovingReady` gated on `>=5` txns), category margin breakdowns (`employee` profit masking), and `excludeDemo=true` filtering.
 - **Isolated Windows Printing & PDF Export**: Typed IPC (`desktop/src/printer-manager.ts`) renders hidden offscreen A4/80mm/58mm invoices and Code 128 barcode labels (`40×25 mm`, `50×25 mm`, `A4`), configurable default receipt/barcode printers on `SettingsPage`, and native Save PDF dialogs.
 
@@ -47,12 +47,21 @@ SmartRetail-AI/
 - **Isolated Demo Mode (`smartretail_demo.db`)**: Completely separate AppData folder/database/keys with a persistent amber **Demo Mode** banner (`demo-admin@smartretail.example` / `DemoAdmin!2026`).
 - **Backups and Restore** use the SQLite Online Backup API, checksum sidecars, a catch-up check on launch, and optional external copies. Restore requires a current administrator or backup administrator during recovery, checks ledger identity, and uses durable recovery metadata. See the [Day 5 test report](docs/DAY5_TEST_REPORT.md).
 
+### Day 6 Business Management (`0.3.0`)
+
+- **Customers and Udhaar** add credit policies, split tenders, collections, statements, return credits and recorded refunds.
+- **Supplier payables, expenses and cash register** add balances, payment vouchers and closing variances. Financial reports separate goods costs, expenses, tax, outstanding balances and tender flows.
+- **Wholesale pricing and wedding orders** add quantity tiers, approved price overrides, quotations, reservations, advances and final invoicing.
+- **Upgrade and recovery** support verified v0.2.2 SQLite backups and preserve the Real Store and Demo workspaces.
+
+[Day 6 implementation](docs/DAY6.md) · [Test report](docs/DAY6_TEST_REPORT.md) · [Business operations guide](docs/BUSINESS_OPERATIONS_GUIDE.md)
+
 ## Quick Start
 
 ### 1. Desktop Mode (Recommended)
 Use the Windows setup commands and isolated desktop data root in [AGENTS.md](AGENTS.md) to run Vite, Electron, and local FastAPI.
 
-Build the Windows NSIS x64 installer (`SmartRetail-Setup-0.2.2.exe`):
+Build the Windows NSIS x64 installer (`SmartRetail-Setup-0.3.0.exe`):
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 ```
@@ -100,12 +109,12 @@ npm --prefix desktop test
 
 ## Current Limitations
 
-- The user verified Windows installer `0.2.1` installation, demo login, environment switching, product creation, barcode generation, and purchase management. The installer is unsigned. Comprehensive acceptance is deferred to Day 7. Current `0.2.2` verification and the merge decision are in the [Day 5 report](docs/DAY5_TEST_REPORT.md).
+- Comprehensive operator acceptance, installed-workstation upgrade, USB scanner and physical printer testing are scheduled for Day 7. See the [Day 6 test report](docs/DAY6_TEST_REPORT.md) for packaged verification.
 - **Physical Printer & USB Scanner Hardware Testing Pending**: Native Windows printing and Code 128 label sheets (`80mm`/`58mm`/`40×25mm`/`50×25mm`/`A4`) and physical USB HID scanner calibration remain **Pending** physical shop hardware verification.
 - **ML Training Postponed**: Legacy simulated AI heuristics were replaced by database-backed **Business Insights** (`BusinessInsightsPage`); ML forecasting remains intentionally deferred until sufficient genuine counter transaction history is collected.
 - **Statutory GST Compliance**: Configurable HSN, inclusive/exclusive, and CGST/SGST/IGST invoice utilities are provided for shop billing convenience without claiming statutory GST/GSTR legal certification.
 - **Separate Web Production Database & PostgreSQL Migration Policy**: Packaged desktop builds are fully offline SQLite; existing web/Supabase deployments require provisioning a dedicated production database and running `alembic upgrade head` intentionally during maintenance.
-- **Test Purchases vs. Real Shop Data**: In the web database, `sales` support `excludeDemo=true` exclusion whereas test purchases and inventory adjustments mutate live inventory directly; on Desktop `0.2.2`, use **Isolated Demo Mode** (`smartretail_demo.db`) for practice so real shop stock and WAC remain untouched.
+- **Test Purchases vs. Real Shop Data**: In the web database, `sales` support `excludeDemo=true` exclusion whereas test purchases and inventory adjustments mutate live inventory directly; on desktop, use **Isolated Demo Mode** (`smartretail_demo.db`) for practice so real shop stock and WAC remain untouched.
 - **Gross Profit vs. Net Operating Profit**: Analytics compute return-adjusted gross profit (`net pre-tax revenue - historical COGS`) rather than accounting for rent, staff payroll, or utilities.
 
 ## Documentation
@@ -117,7 +126,7 @@ npm --prefix desktop test
 - [docs/BACKUP_RESTORE_GUIDE.md](docs/BACKUP_RESTORE_GUIDE.md) — Online Backup API snapshots, SHA-256 verification, and staged atomic restore.
 - [docs/DAY4.md](docs/DAY4.md) & [docs/DAY4_TEST_REPORT.md](docs/DAY4_TEST_REPORT.md) — Day 4 Electron desktop shell architecture and preview verification.
 - [docs/DESKTOP_ARCHITECTURE.md](docs/DESKTOP_ARCHITECTURE.md) — Three-process Electron security model, loopback mutual auth, AppData separation, and isolated printing.
-- [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md) — Reproducible PyInstaller (`backend/.venv-pack`) + NSIS build guide (`0.2.2`).
+- [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md) — Reproducible PyInstaller (`backend/.venv-pack`) and NSIS build guide.
 - [docs/DAY3.md](docs/DAY3.md) & [docs/DAY3_TEST_REPORT.md](docs/DAY3_TEST_REPORT.md) — Day 3 Janta Creation retail operations implementation and verification results.
 - [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — Full relational schema (`0001`–`0005`), constraints, and dual-dialect support.
 - [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — FastAPI REST endpoints through Day 5.

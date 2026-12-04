@@ -15,6 +15,10 @@ const inrPreciseFormatter = new Intl.NumberFormat('en-IN', {
 const indianNumberFormatter = new Intl.NumberFormat('en-IN')
 const businessTimeZone = 'Asia/Kolkata'
 
+function parseIsoTimestamp(iso: string): Date {
+  return new Date(iso.includes('T') && !/(Z|[+-][0-9]{2}:[0-9]{2})$/i.test(iso) ? iso + 'Z' : iso)
+}
+
 export function businessToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: businessTimeZone, dateStyle: 'short' }).format(new Date())
 }
@@ -51,7 +55,7 @@ export function formatIndianNumber(value: number): string {
  * Formats an ISO timestamp in Indian style (e.g., 01 Dec 2026).
  */
 export function formatIndianDate(isoString: string): string {
-  const date = new Date(isoString)
+  const date = parseIsoTimestamp(isoString)
   if (Number.isNaN(date.getTime())) return '—'
   return new Intl.DateTimeFormat('en-IN', {
     day: '2-digit',
@@ -65,7 +69,7 @@ export function formatIndianDate(isoString: string): string {
  * Formats an ISO timestamp with date and 12-hour Indian time (e.g., 01 Dec 2026, 04:15 pm).
  */
 export function formatIndianDateTime(isoString: string): string {
-  const date = new Date(isoString)
+  const date = parseIsoTimestamp(isoString)
   if (Number.isNaN(date.getTime())) return '—'
   return new Intl.DateTimeFormat('en-IN', {
     day: '2-digit',

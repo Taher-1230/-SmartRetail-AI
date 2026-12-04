@@ -138,6 +138,14 @@ def test_live_postgresql_and_sqlite_financial_parity(tmp_path, day6):
         with Session(scoped, autoflush=False, expire_on_commit=False) as db:
             pg_result = _scenario(db, schema, day6=day6)
             assert db.execute(text("SELECT pg_typeof(total_amount)::text FROM sales")).scalar_one() == "numeric"
+            protected = dict(db.execute(text(
+                "SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname=current_schema()"
+            )).all())
+            assert all(protected.get(table) for table in (
+                "customers", "financial_settings", "financial_requests", "journal_entries", "journal_postings",
+                "payments", "payment_allocations", "legacy_reconciliations", "cash_sessions", "expenses",
+                "expense_categories", "product_price_tiers", "retail_orders", "order_items", "order_events", "order_tenders",
+            ))
         with admin.connect() as connection:
             assert connection.execute(text(
                 "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"

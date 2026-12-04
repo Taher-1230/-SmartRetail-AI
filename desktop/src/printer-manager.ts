@@ -26,6 +26,7 @@ export const InvoicePrintPayloadSchema = z.object({
   customerPhone: z.string().max(40).default(''),
   paymentMethod: z.string().max(32),
   balanceDue: z.number().min(0).max(999999999.99).optional(),
+  advanceApplied: z.number().min(0).max(999999999.99).optional(),
   paymentDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   tenderDetails: z.array(z.object({ method: z.string().max(32), amount: z.number().min(0).max(999999999.99) })).max(4).optional(),
   customerAddress: z.string().max(400).optional(),
@@ -164,6 +165,7 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
     ${payload.customerGstin ? `<div class="row"><span>Customer GSTIN</span><span>${escapeHtml(payload.customerGstin)}</span></div>` : ''}
     <div class="row"><span>Mode:</span><span>${escapeHtml(payload.paymentMethod)}</span></div>
     ${(payload.tenderDetails ?? []).map((tender) => `<div class="row"><span>${escapeHtml(tender.method)}</span><span>INR ${tender.amount.toFixed(2)}</span></div>`).join('')}
+    ${payload.advanceApplied ? `<div class="row"><span>Advance applied</span><span>INR ${payload.advanceApplied.toFixed(2)}</span></div>` : ''}
     ${payload.balanceDue !== undefined ? `<div class="row"><span>Outstanding</span><span>INR ${payload.balanceDue.toFixed(2)}</span></div>` : ''}
     ${payload.paymentDueDate ? `<div class="row"><span>Due date</span><span>${escapeHtml(payload.paymentDueDate)}</span></div>` : ''}
     <div class="divider"></div>

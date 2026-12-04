@@ -14,8 +14,18 @@ if (-not (Test-Path $PackPython) -or -not (Test-Path $PyInstallerExe)) {
 $DistTarget = Join-Path $BackendDir "dist\smartretail-backend"
 $WorkTarget = Join-Path $BackendDir "build\smartretail-backend"
 
-if (Test-Path $DistTarget) { Remove-Item -Recurse -Force $DistTarget }
-if (Test-Path $WorkTarget) { Remove-Item -Recurse -Force $WorkTarget }
+foreach ($BuildTarget in @($DistTarget, $WorkTarget)) {
+    if (-not (Test-Path -LiteralPath $BuildTarget)) { continue }
+    $BuiltDirectory = Get-Item -LiteralPath $BuildTarget -Force
+    $BuildParent = Get-Item -LiteralPath $BuiltDirectory.Parent.FullName -Force
+    if ($BuiltDirectory.FullName -ne $BuildTarget -or !$BuiltDirectory.PSIsContainer -or
+        $BuiltDirectory.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        $BuildParent.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+        !$BuiltDirectory.FullName.StartsWith("$BackendDir\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unsafe backend build output path."
+    }
+    Remove-Item -LiteralPath $BuiltDirectory.FullName -Recurse -Force
+}
 
 Push-Location $BackendDir
 try {

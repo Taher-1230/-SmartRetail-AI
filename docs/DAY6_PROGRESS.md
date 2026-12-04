@@ -46,6 +46,10 @@ Revision `0011_day6_wedding_orders` adds quotations, orders, immutable line snap
 
 The three focused file-backed tests passed for oversize quotes, competing confirmations, reserved-stock enforcement, duplicate conversion, restoration, and cancellation refunds. The full regression gate passed 80 backend tests with PostgreSQL parity and 21 frontend tests. Frontend lint and build passed.
 
-Next step is Milestone 7. Verify security and recovery, finish release documentation, build the 0.3.0 Windows installer and smoke-test its packed resources and v0.2.2 upgrade.
+## Milestone 7 checkpoint
+
+Final verification passed 82 backend tests with live PostgreSQL and file-backed SQLite, 21 frontend tests, and 16 desktop tests. Windows packaging and the final extracted-payload smoke test passed, including actual v0.2.2 Real Store and Demo ledgers and authorized native and HTTP recovery. The checksum, audit findings and acceptance scope are in the [Day 6 verification report](DAY6_TEST_REPORT.md).
+
+Day 7 starts with the operator acceptance and installed-workstation checks. The Day 6 feature branch is the review target.
 
 The journal uses paired debit and credit postings with a shared exact amount. Posted references and histories are immutable. Physical cash is a separate reporting dimension. Legacy reconciliation records verified amounts with audit evidence and creates no historical tender.

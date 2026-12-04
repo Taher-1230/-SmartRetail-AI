@@ -12,6 +12,7 @@ files:
   - package.json
   - "!tests/**/*"
   - "!src/**/*"
+  - "!node_modules/zod/src{,/**/*}"
   - "!**/*.map"
 
 extraResources:

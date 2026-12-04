@@ -4,10 +4,11 @@ Managed desktop SQLite creates consistent snapshots with SQLite's Online Backup 
 
 ## Creating and verifying a backup
 
-- In an initialized store, an administrator can create a snapshot under **Settings → Local SQLite Backups → Create Backup Now**. The optional external folder is a secondary copy. Automatic catch-up runs on application launch when enabled and the last backup predates the current UTC date.
+- In an initialized store, an administrator can create a snapshot under **System → Backup and Restore → Create Backup Now**. The optional external folder is a secondary copy. Automatic catch-up runs on application launch when enabled and the last backup predates the current UTC date.
 - Real Store backups are kept under `%LOCALAPPDATA%\SmartRetail\app\backups`. Demo backups are under `app\demo\backups`. Their workspaces use separate databases, metadata, restore authorization, and session state.
 - **Verify** checks a copy of the selected file under the workspace staging directory. Restore uses those same validated bytes. Verification checks the checksum when a sidecar is present, SQLite integrity, foreign keys, the SmartRetail schema and required columns, the environment, the database instance ID, and the initial administrator. Select standalone snapshots. A live database and its WAL files belong together.
-- This release accepts initialized revision `0005_day5_sqlite_and_offline_ops` snapshots. Older schema and unknown-format files are rejected for recovery review.
+- SmartRetail 0.3.0 accepts initialized v0.2.2 snapshots at revision `0005_day5_sqlite_and_offline_ops` and 0.3.0 snapshots at revision `0011_day6_wedding_orders`. A v0.2.2 source is verified independently and migrated in staging. The original checksum authenticates the selected source and the migrated digest identifies the installed replacement.
+- Day 6 snapshot counts cover customers, journal records, allocations, reconciliations, expenses, cash sessions, order records and price tiers. Upgrade preserves the safety snapshot and verifies the environment, store identity and legacy counts before swapping files.
 
 ## Authorizing a restore
 

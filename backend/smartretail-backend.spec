@@ -2,6 +2,7 @@
 """PyInstaller --onedir specification for SmartRetail compiled Windows backend."""
 
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files
 
 BACKEND_DIR = Path(SPECPATH).resolve()
 
@@ -43,7 +44,7 @@ hiddenimports = [
 datas = [
     (str(BACKEND_DIR / "alembic.ini"), "."),
     (str(BACKEND_DIR / "alembic"), "alembic"),
-]
+] + collect_data_files("tzdata")
 
 excludes = [
     "pytest",
