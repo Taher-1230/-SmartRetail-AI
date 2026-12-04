@@ -26,9 +26,18 @@ interface RequestOptions {
 }
 
 let unauthorizedHandler: (() => void) | null = null
+let runtimeApiBaseUrl: string | null = null
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler
+}
+
+export function setRuntimeApiBaseUrl(url: string | null): void {
+  runtimeApiBaseUrl = url ? url.replace(/\/+$/, '') : null
+}
+
+export function getApiBaseUrl(): string {
+  return runtimeApiBaseUrl || envConfig.apiBaseUrl
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiErrorResponse> {
@@ -51,7 +60,8 @@ async function parseErrorResponse(response: Response): Promise<ApiErrorResponse>
 export const apiClient = {
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`
-    const url = `${envConfig.apiBaseUrl}${normalizedPath}`
+    const baseUrl = getApiBaseUrl()
+    const url = `${baseUrl}${normalizedPath}`
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -77,7 +87,7 @@ export const apiClient = {
       })
     } catch {
       throw new ApiClientError(0, {
-        detail: `Cannot reach SmartRetail API at ${envConfig.apiBaseUrl}. Ensure the backend server is running.`,
+        detail: `Cannot reach SmartRetail API at ${baseUrl}. Ensure the backend server is running.`,
         code: 'NETWORK_ERROR',
       })
     }
@@ -122,7 +132,8 @@ export const apiClient = {
 
   async downloadFile(path: string, fallbackFilename: string): Promise<void> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`
-    const url = `${envConfig.apiBaseUrl}${normalizedPath}`
+    const baseUrl = getApiBaseUrl()
+    const url = `${baseUrl}${normalizedPath}`
     const response = await fetch(url, {
       method: 'GET',
       credentials: 'include',

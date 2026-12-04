@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Printer } from 'lucide-react'
+import { Download, Printer } from 'lucide-react'
 import { BarcodePreview } from '@/components/products/BarcodePreview'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { useToast } from '@/hooks/useToast'
+import { desktopBridge } from '@/runtime/desktopBridge'
 import type { Product, StoreSettings } from '@/types'
 import { formatINR } from '@/utils/formatters'
 
@@ -38,9 +40,11 @@ export function BarcodePrintModal({
   products,
   settings,
 }: BarcodePrintModalProps) {
+  const { showToast } = useToast()
   const [labelSize, setLabelSize] = useState<LabelSize>('50x25')
   const [showPrice, setShowPrice] = useState(true)
   const [copiesByProduct, setCopiesByProduct] = useState<Record<string, number>>({})
+  const [printing, setPrinting] = useState(false)
 
   const labels = useMemo(() => {
     const out: Array<{ key: string; product: Product }> = []
@@ -176,11 +180,88 @@ export function BarcodePrintModal({
           ))}
         </div>
 
-        <DialogFooter className="no-print">
+        <DialogFooter className="no-print flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Close
           </Button>
-          <Button type="button" onClick={() => window.print()}>
+          {desktopBridge.isDesktop() && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={printing}
+              onClick={async () => {
+                setPrinting(true)
+                try {
+                  const res = await desktopBridge.saveDocumentPdf(
+                    {
+                      kind: 'barcode',
+                      size: labelSize,
+                      storeName: settings.storeName,
+                      showPrice,
+                      items: products.map((p) => ({
+                        name: p.name,
+                        sku: p.sku,
+                        barcode: p.barcode,
+                        sellingPrice: p.sellingPrice,
+                        copies: Math.min(100, Math.max(1, copiesByProduct[p.id] ?? 1)),
+                      })),
+                    },
+                    `SmartRetail_Barcodes_${labelSize}.pdf`,
+                  )
+                  if (res?.status === 'saved') {
+                    showToast({ variant: 'success', title: 'Labels PDF saved', description: res.filePath ?? '' })
+                  } else if (res?.status === 'failed') {
+                    showToast({ variant: 'error', title: 'Labels PDF failed', description: res.message })
+                  }
+                } finally {
+                  setPrinting(false)
+                }
+              }}
+            >
+              <Download className="h-4 w-4" />
+              Save Labels PDF
+            </Button>
+          )}
+          <Button
+            type="button"
+            disabled={printing}
+            onClick={async () => {
+              if (!desktopBridge.isDesktop()) {
+                window.print()
+                return
+              }
+              setPrinting(true)
+              try {
+                const info = await desktopBridge.getRuntimeInfo()
+                const res = await desktopBridge.printDocument(
+                  {
+                    kind: 'barcode',
+                    size: labelSize,
+                    storeName: settings.storeName,
+                    showPrice,
+                    items: products.map((p) => ({
+                      name: p.name,
+                      sku: p.sku,
+                      barcode: p.barcode,
+                      sellingPrice: p.sellingPrice,
+                      copies: Math.min(100, Math.max(1, copiesByProduct[p.id] ?? 1)),
+                    })),
+                  },
+                  {
+                    deviceName: info?.preferences.defaultBarcodePrinter ?? null,
+                    silent: false,
+                  },
+                )
+                if (res?.status === 'submitted') {
+                  showToast({ variant: 'success', title: 'Barcode labels submitted', description: res.message })
+                } else if (res?.status === 'failed') {
+                  showToast({ variant: 'error', title: 'Label print failed', description: res.message })
+                }
+              } finally {
+                setPrinting(false)
+              }
+            }}
+          >
             <Printer className="h-4 w-4" />
             Print {labels.length} Label(s)
           </Button>

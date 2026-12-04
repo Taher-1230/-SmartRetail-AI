@@ -6,11 +6,13 @@ A full-stack retail operations and business intelligence platform built for Indi
 
 ```text
 SmartRetail-AI/
+├── desktop/      # Electron 35 desktop shell, loopback static server, IPC & Windows NSIS packaging (Day 4)
 ├── frontend/     # React 19 + TypeScript + Vite + Tailwind CSS + jsbarcode + jsPDF
-├── backend/      # FastAPI + SQLAlchemy 2.x + Alembic + PostgreSQL + openpyxl
-├── ml/           # Demand forecasting & market basket models (Planned Day 4)
-├── tests/        # Cross-stack integration & E2E suites (Planned Day 5)
-├── docs/         # Architecture docs, DB schema, API contract, barcode & retail SOPs, test reports
+├── backend/      # FastAPI + SQLAlchemy 2.x + Alembic + PostgreSQL + PyInstaller desktop entry
+├── scripts/      # PowerShell desktop dev/build/packaging scripts & Windows icon generator
+├── ml/           # Demand forecasting & market basket models (Postponed until shop data collection)
+├── tests/        # Cross-stack integration & E2E suites (Day 5 offline verification)
+├── docs/         # Architecture, Day 1–4 reports, build guide, SQLite migration plan & retail SOPs
 ├── README.md
 └── .gitignore
 ```
@@ -31,9 +33,29 @@ SmartRetail-AI/
 - **Sales Returns & Netted Analytics (`sales_returns`)**: Admin-only partial/full return processing separating `RESELLABLE` restocks from zero-stock-change `DAMAGED` audit logs, with automatic dashboard return netting.
 - **CSV / XLSX Import & Export**: Safe two-step CSV/XLSX bulk product import (`preview` + `confirm`) with zip-bomb guards and spreadsheet formula-injection sanitization on exports.
 
+### Day 4 Windows Desktop Application
+- **Electron 35 Desktop Shell (`desktop/`)**: Dedicated sandboxed renderer (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), loopback static UI server with offline CSP (`default-src 'self'`), zero Google Fonts CDNs, persistent clamped window bounds, and separated `%LOCALAPPDATA%\SmartRetail\{dev|test|app}` directories.
+- **Loopback Mutual Security**: Per-launch CSPRNG `SMARTRETAIL_DESKTOP_TOKEN` confined strictly to Electron Main + FastAPI env, injected on main-window backend requests only, paired with `/health?nonce=<hex>` HMAC-SHA256 `X-SmartRetail-Desktop-Proof` verification and protected `POST /_internal/shutdown`.
+- **Reproducible Packaging (`scripts/build-desktop.ps1`)**: Isolated `backend/.venv-pack` (`pyinstaller==6.22.3` on Python `3.14.3`) builds `backend/dist/smartretail-backend/smartretail-backend.exe` and `electron-builder` outputs `desktop/dist-installer/SmartRetail-Setup-0.1.0.exe` (with `.sha256`) without bundling `.env` or private databases.
+- **Database-Backed Business Insights (`GET /api/insights`, `BusinessInsightsPage`)**: Replaces simulated AI heuristics with real SQL restock alerts, fast/slow-moving products (`slowMovingReady` gated on `>=5` txns), category margin breakdowns (`employee` profit masking), and `excludeDemo=true` filtering.
+- **Isolated Windows Printing & PDF Export**: Typed IPC (`desktop/src/printer-manager.ts`) renders hidden offscreen A4/80mm/58mm invoices and Code 128 barcode labels (`40×25 mm`, `50×25 mm`, `A4`), configurable default receipt/barcode printers on `SettingsPage`, and native Save PDF dialogs.
+
 ## Quick Start
 
-### 1. Backend (`backend/`)
+### 1. Desktop Mode (Recommended)
+Run Windows desktop development mode (`Vite` + `Electron` + local `FastAPI`):
+```powershell
+npm --prefix desktop install
+powershell -ExecutionPolicy Bypass -File scripts\dev-desktop.ps1
+```
+
+Build the Windows NSIS x64 preview installer (`SmartRetail-Setup-0.1.0.exe`):
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
+```
+See [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md) for isolated `.venv-pack` setup and runtime configuration (`%LOCALAPPDATA%\SmartRetail\app\config\runtime.env`).
+
+### 2. Backend Web Dev (`backend/`)
 ```powershell
 cd backend
 python -m venv .venv
@@ -51,7 +73,7 @@ Reset an admin password securely:
 .\backend\.venv\Scripts\python.exe backend\scripts\reset_admin_password.py
 ```
 
-### 2. Frontend (`frontend/`)
+### 3. Frontend Web Dev (`frontend/`)
 ```powershell
 cd frontend
 Copy-Item .env.example .env.local
@@ -66,22 +88,29 @@ npm --prefix frontend run lint
 .\frontend\node_modules\.bin\tsc.cmd -b frontend\tsconfig.json
 npm --prefix frontend test
 npm --prefix frontend run build
+npm --prefix desktop run lint
+npm --prefix desktop test
 ```
 
 ## Current Limitations
 
-- **Simulated AI Intelligence (Scheduled Day 4)**: `AiIntelligencePage` uses heuristic calculations on historical catalog/sales data rather than trained ML forecasting/market-basket models.
-- **Thermal/USB Hardware Calibration**: Direct raw ESC/POS USB printer drivers are not included; receipt and barcode label printing rely on browser `@media print` layouts (`80mm`/`58mm`/`40×25mm`/`A4`) and `jsPDF` downloads (`Rs.` ASCII formatting), and physical USB scanner / printer hardware compatibility was not verified on hardware in this environment.
+- **Offline Billing & SQLite Storage Deferred to Day 5**: Packaged desktop builds intentionally bundle zero credentials or `.env` files (no development Supabase credentials configured) and display a **Database Setup Required** screen until `DATABASE_URL` is provided; embedded local SQLite persistence (`BEGIN IMMEDIATE`, WAL recovery, integer-paise precision) is scheduled for Day 5 ([docs/OFFLINE_MIGRATION_PLAN.md](docs/OFFLINE_MIGRATION_PLAN.md)).
+- **Unsigned Preview Installer & Remaining Manual Desktop Verification Pending**: Manual NSIS installation (`SmartRetail-Setup-0.1.0.exe`), offline startup, single-instance lock, graceful backend shutdown, native Windows chrome/menu/branding, and the **Database Setup Required** React screen are verified; authenticated end-to-end desktop billing/POS/print flows remain **Pending** Day 5 database integration and manual confirmation (Windows SmartScreen warning is expected until Authenticode code signing is added).
+- **Physical Printer & USB Scanner Hardware Testing Pending**: Native Windows printing and Code 128 label sheets (`80mm`/`58mm`/`40×25mm`/`50×25mm`/`A4`) and physical USB HID scanner calibration remain **Pending** physical shop hardware verification.
+- **ML Training Postponed**: Legacy simulated AI heuristics were replaced by database-backed **Business Insights** (`BusinessInsightsPage`); ML forecasting remains intentionally deferred until sufficient genuine counter transaction history is collected.
 - **Statutory GST Compliance**: Configurable HSN, inclusive/exclusive, and CGST/SGST/IGST invoice utilities are provided for shop billing convenience without claiming statutory GST/GSTR legal certification.
-- **Separate Dev & Production Databases Required**: Development currently points at the configured Supabase project; provision a dedicated production Supabase database separate from development/staging before live Janta Creation counter deployment.
+- **Separate Dev & Production Databases Required**: Development currently points at the configured Supabase project; provision a dedicated production database separate from development/staging before live Janta Creation counter deployment.
 - **Partial JSON Backup Limitation**: The pre-migration Day 2 JSON snapshot covers category, product, and sale header records for isolated recovery testing (`1`/`6`/`32`/`128` rows), but excludes `sale_items` (`297`), `stock_movements` (`29`), and user credentials; enable automated Supabase backups / `pg_dump` for production disaster recovery.
-- **Demo/Test Isolation Boundaries**: `sales` (`isDemo`, `LEGACY_DEMO`) support `excludeDemo=true` exclusion across dashboards, transaction history, returns, and sales exports for reporting and ML training, whereas **test purchases and inventory adjustments are not isolated from live inventory** (`suppliers`, `purchases`, and `POST /api/inventory/adjust` mutate live shelf stock and Weighted Average Cost directly).
-- **Manual Browser Verification Deferred to Day 5**: Automated Chrome DevTools click-through could not attach (`DevToolsActivePort` unavailable), and live manual browser walkthroughs are explicitly deferred as **Pending** for Day 5 final acceptance testing (frontend behavior is currently verified via Vitest mocked-HTTP tests alongside live PostgreSQL isolated-schema integration tests).
+- **Demo/Test Isolation Boundaries**: `sales` (`isDemo`, `LEGACY_DEMO`) support `excludeDemo=true` exclusion across dashboards, Business Insights, transaction history, returns, and sales exports for reporting and future ML training, whereas **test purchases and inventory adjustments are not isolated from live inventory** (`suppliers`, `purchases`, and `POST /api/inventory/adjust` mutate live shelf stock and Weighted Average Cost directly).
 - **Gross Profit vs. Net Operating Profit**: Analytics compute return-adjusted gross profit (`net pre-tax revenue - historical COGS`) rather than accounting for rent, staff payroll, or utilities.
 
 ## Documentation
-- [docs/DAY3.md](docs/DAY3.md) — Day 3 implementation overview, Janta Creation customization, security, and deferred scope.
-- [docs/DAY3_TEST_REPORT.md](docs/DAY3_TEST_REPORT.md) — Actual PostgreSQL, Pytest, Vitest, HTTP, and security verification results.
+- [docs/DAY4.md](docs/DAY4.md) — Day 4 Windows desktop architecture summary, Business Insights, and deferred Day 5 scope.
+- [docs/DESKTOP_ARCHITECTURE.md](docs/DESKTOP_ARCHITECTURE.md) — Three-process Electron security model, loopback mutual auth, AppData separation, and isolated printing.
+- [docs/DESKTOP_BUILD_GUIDE.md](docs/DESKTOP_BUILD_GUIDE.md) — Reproducible PyInstaller (`backend/.venv-pack`) + NSIS build guide.
+- [docs/OFFLINE_MIGRATION_PLAN.md](docs/OFFLINE_MIGRATION_PLAN.md) — Day 5 offline SQLite blueprint (locking, WAC, paise precision, WAL backups).
+- [docs/DAY4_TEST_REPORT.md](docs/DAY4_TEST_REPORT.md) — Observed Day 4 automated tests, compiled `.exe` smoke results, and pending manual desktop verification.
+- [docs/DAY3.md](docs/DAY3.md) & [docs/DAY3_TEST_REPORT.md](docs/DAY3_TEST_REPORT.md) — Day 3 Janta Creation retail operations implementation and verification results.
 - [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — Full PostgreSQL schema (`0001`–`0004`), constraints, and RLS lockdown.
 - [docs/API_CONTRACT.md](docs/API_CONTRACT.md) — FastAPI REST endpoints through Day 3.
 - [docs/BARCODE_GUIDE.md](docs/BARCODE_GUIDE.md) — Internal Code 128 generation, label printing (`40×25 mm`, `50×25 mm`, `A4`), and USB scanner POS shortcuts.

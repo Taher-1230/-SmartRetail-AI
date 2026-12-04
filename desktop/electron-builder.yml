@@ -1,0 +1,53 @@
+appId: com.jantacreation.smartretail
+productName: SmartRetail
+copyright: Copyright © 2026 SmartRetail
+
+directories:
+  output: dist-installer
+  buildResources: assets
+
+files:
+  - dist/**/*
+  - assets/**/*
+  - package.json
+  - "!tests/**/*"
+  - "!src/**/*"
+  - "!**/*.map"
+
+extraResources:
+  - from: ../frontend/dist
+    to: frontend
+    filter:
+      - "**/*"
+  - from: ../backend/dist/smartretail-backend
+    to: backend
+    filter:
+      - "**/*"
+      - "!**/.env*"
+      - "!**/tests/**"
+      - "!**/*.log"
+      - "!**/*.db"
+      - "!**/*.sqlite*"
+  - from: assets
+    to: assets
+    filter:
+      - "icon.ico"
+      - "icon.png"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: assets/icon.ico
+  artifactName: SmartRetail-Setup-${version}.exe
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SmartRetail
+  deleteAppDataOnUninstall: false
+  uninstallDisplayName: SmartRetail

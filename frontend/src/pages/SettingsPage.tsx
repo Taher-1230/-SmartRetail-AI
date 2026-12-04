@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { FolderPlus, ImagePlus, Loader2, Save, Trash2, UserPlus, Users } from 'lucide-react'
+import { FolderPlus, ImagePlus, Loader2, Printer, RefreshCw, Save, Trash2, UserPlus, Users } from 'lucide-react'
 import { z } from 'zod'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Badge } from '@/components/ui/badge'
@@ -18,6 +18,11 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { useApp } from '@/hooks/useApp'
 import { useToast } from '@/hooks/useToast'
+import {
+  desktopBridge,
+  type DesktopPrinterInfo,
+  type DesktopRuntimeInfo,
+} from '@/runtime/desktopBridge'
 import { ApiClientError } from '@/services/apiClient'
 import { userService } from '@/services/userService'
 import type { StoreSettingsUpdate, User, UserRole } from '@/types'
@@ -85,6 +90,13 @@ export function SettingsPage() {
   const [newCatDesc, setNewCatDesc] = useState('')
   const [creatingCat, setCreatingCat] = useState(false)
 
+  const isDesktop = desktopBridge.isDesktop()
+  const [desktopInfo, setDesktopInfo] = useState<DesktopRuntimeInfo | null>(null)
+  const [printers, setPrinters] = useState<DesktopPrinterInfo[]>([])
+  const [receiptPrinter, setReceiptPrinter] = useState<string>('__system__')
+  const [barcodePrinter, setBarcodePrinter] = useState<string>('__system__')
+  const [savingPrinters, setSavingPrinters] = useState(false)
+
   const {
     register,
     control,
@@ -140,6 +152,50 @@ export function SettingsPage() {
 
   const watchedLogo = useWatch({ control, name: 'logoDataUrl' })
   const watchedGstRegistered = useWatch({ control, name: 'isGstRegistered' })
+
+  useEffect(() => {
+    if (!isDesktop) return
+    let active = true
+    Promise.all([desktopBridge.getRuntimeInfo(), desktopBridge.listPrinters()])
+      .then(([info, printerList]) => {
+        if (!active) return
+        if (info) {
+          setDesktopInfo(info)
+          setReceiptPrinter(info.preferences.defaultReceiptPrinter ?? '__system__')
+          setBarcodePrinter(info.preferences.defaultBarcodePrinter ?? '__system__')
+        }
+        setPrinters(printerList)
+      })
+      .catch(() => {
+        // Desktop diagnostics unavailable
+      })
+    return () => {
+      active = false
+    }
+  }, [isDesktop])
+
+  const handleRefreshPrinters = async () => {
+    const list = await desktopBridge.listPrinters()
+    setPrinters(list)
+    showToast({ variant: 'success', title: `Detected ${list.length} Windows printer(s)` })
+  }
+
+  const handleSavePrinters = async () => {
+    setSavingPrinters(true)
+    try {
+      await desktopBridge.updatePrinterPreferences({
+        defaultReceiptPrinter: receiptPrinter === '__system__' ? null : receiptPrinter,
+        defaultBarcodePrinter: barcodePrinter === '__system__' ? null : barcodePrinter,
+      })
+      showToast({
+        variant: 'success',
+        title: 'Desktop printer defaults saved',
+        description: 'Silent printing remains disabled until physical printer verification.',
+      })
+    } finally {
+      setSavingPrinters(false)
+    }
+  }
 
   useEffect(() => {
     if (!isAdmin) return
@@ -698,6 +754,81 @@ export function SettingsPage() {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {isDesktop && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-4">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Printer className="h-4 w-4 text-[#059669]" />
+                Desktop Printers &amp; Runtime Diagnostics
+              </CardTitle>
+              <CardDescription>
+                Configure Windows receipt/barcode printer defaults (silent printing disabled until physical hardware calibration).
+              </CardDescription>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={() => void handleRefreshPrinters()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Detect Printers
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Default Receipt Printer (80mm / 58mm / A4)</Label>
+                <Select value={receiptPrinter} onValueChange={setReceiptPrinter}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__system__">System Print Dialog Default</SelectItem>
+                    {printers.map((p) => (
+                      <SelectItem key={`rec-${p.name}`} value={p.name}>
+                        {p.displayName}{p.isDefault ? ' (Windows Default)' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Default Barcode Label Printer (40×25mm / 50×25mm)</Label>
+                <Select value={barcodePrinter} onValueChange={setBarcodePrinter}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__system__">System Print Dialog Default</SelectItem>
+                    {printers.map((p) => (
+                      <SelectItem key={`bar-${p.name}`} value={p.name}>
+                        {p.displayName}{p.isDefault ? ' (Windows Default)' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {desktopInfo && (
+              <div className="grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-2">
+                <div>
+                  <span className="font-semibold text-slate-800">Environment Bucket:</span>{' '}
+                  {desktopInfo.dataDirectories.bucket} · Port {desktopInfo.backendStatus.port ?? '—'}
+                </div>
+                <div className="truncate font-mono text-[11px]" title={desktopInfo.dataDirectories.root}>
+                  Data: {desktopInfo.dataDirectories.root}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <Button type="button" size="sm" disabled={savingPrinters} onClick={() => void handleSavePrinters()}>
+                {savingPrinters ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                Save Desktop Printer Preferences
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
     </div>
   )

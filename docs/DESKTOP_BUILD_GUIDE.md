@@ -1,0 +1,76 @@
+# SmartRetail — Windows Desktop Build & Packaging Guide
+
+## 1. Prerequisites
+
+- **Windows 10 / 11 (x64)**
+- **Python 3.14.3** (dev `.venv` + isolated packaging `.venv-pack`)
+- **Node.js 22+ & npm** (`frontend/node_modules` and `desktop/node_modules`)
+- **PowerShell 5.1+**
+
+---
+
+## 2. Isolated Python Packaging Environment (`backend/.venv-pack`)
+
+PyInstaller (`6.22.3`) and `pyinstaller-hooks-contrib` (`2026.10`) live in a separate virtual environment (`backend/.venv-pack`) via `backend/requirements-pack.txt` so runtime dependencies in `backend/.venv` stay clean:
+
+```powershell
+cd backend
+python -m venv .venv-pack
+.\.venv-pack\Scripts\python.exe -m pip install -r requirements-pack.txt
+```
+
+To regenerate desktop app icons (`desktop/assets/icon.ico` and `desktop/assets/icon.png`), run from repo root:
+```powershell
+.\backend\.venv-pack\Scripts\python.exe scripts\generate-icon.py
+```
+
+---
+
+## 3. Running Desktop Development Mode
+
+`scripts/dev-desktop.ps1` launches Vite (`http://127.0.0.1:5173`), compiles `desktop/dist`, starts Electron pointing at `backend/.venv`, and cleans up Vite on exit:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\dev-desktop.ps1
+```
+
+In development mode:
+- Data/logs/preferences write to `%LOCALAPPDATA%\SmartRetail\dev\`.
+- Local `backend/.env` is read unless `SMARTRETAIL_IGNORE_DOTENV=1` is set.
+
+---
+
+## 4. Reproducible Production Build (`SmartRetail-Setup-0.1.0.exe`)
+
+### Step A — Freeze FastAPI Backend Only (Optional Standalone Check)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-backend.ps1
+```
+Uses `backend/smartretail-backend.spec` (`--onedir`) to build `backend/dist/smartretail-backend/smartretail-backend.exe` and automatically fails the build if `.env*`, `*.sqlite*`, or `tests/` appear inside the bundle.
+
+### Step B — Full End-to-End Windows NSIS Installer Build
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
+```
+Executes four clean stages:
+1. Builds `frontend/dist` (`npm --prefix frontend run build`) with offline fonts and zero external Google Fonts CDNs.
+2. Freezes `backend/dist/smartretail-backend/smartretail-backend.exe` via `scripts/build-backend.ps1`.
+3. Compiles Electron TypeScript (`npm --prefix desktop run build`).
+4. Packages NSIS x64 preview installer (`desktop/electron-builder.yml`) and outputs:
+   - `desktop/dist-installer/SmartRetail-Setup-0.1.0.exe`
+   - `desktop/dist-installer/SmartRetail-Setup-0.1.0.exe.sha256`
+
+To verify installer integrity:
+```powershell
+Get-Content desktop\dist-installer\SmartRetail-Setup-0.1.0.exe.sha256
+Get-FileHash -Algorithm SHA256 desktop\dist-installer\SmartRetail-Setup-0.1.0.exe
+```
+
+---
+
+## 5. Packaged Configuration & Security Notes
+
+- **No Bundled Credentials:** Neither `.env` nor database URLs/keys are packaged inside the installer. When launched for the first time without a database configured, SmartRetail boots to an explicit **Database Setup Required** screen.
+- **Configured Database (`runtime.env`):** For preview database connectivity in packaged mode before Day 5's embedded SQLite storage lands, place `DATABASE_URL=...` (and an optional persistent `JWT_SECRET_KEY=...`) inside `%LOCALAPPDATA%\SmartRetail\app\config\runtime.env`.
+- **Installer Behavior:** NSIS per-user installation (`perMachine: false`), Desktop & Start Menu shortcuts, and `deleteAppDataOnUninstall: false` so shop data, printer preferences, backups, and logs survive upgrades/uninstalls.
+- **Unsigned Preview Binary Caveat:** `SmartRetail-Setup-0.1.0.exe` is currently an **unsigned preview build** (no Authenticode code-signing certificate). Windows Defender SmartScreen may display an *"Unknown publisher"* warning during manual verification until a commercial code-signing certificate is configured for production release.

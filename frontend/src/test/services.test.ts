@@ -7,6 +7,8 @@ import { productService } from '@/services/productService'
 import { purchaseService } from '@/services/purchaseService'
 import { returnService } from '@/services/returnService'
 import { DEFAULT_STORE_SETTINGS, storageService } from '@/services/storageService'
+import { insightsService } from '@/services/insightsService'
+import { isDesktopRuntime } from '@/runtime/desktopBridge'
 import { supplierService } from '@/services/supplierService'
 import { transactionService } from '@/services/transactionService'
 import { formatIndianDate, formatINR } from '@/utils/formatters'
@@ -343,5 +345,43 @@ describe('apiClient & HTTP Services', () => {
     expect(doc80.getNumberOfPages()).toBeGreaterThanOrEqual(1)
     expect(docA4.getNumberOfPages()).toBeGreaterThanOrEqual(1)
     expect(doc58.getNumberOfPages()).toBeGreaterThanOrEqual(1)
+  })
+
+  it('defaults web runtime detection cleanly and requests Business Insights with excludeDemo=true', async () => {
+    expect(isDesktopRuntime()).toBe(false)
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          rangeKey: '30d',
+          excludeDemo: true,
+          actualTransactionsCount: 0,
+          demoTransactionsExcludedCount: 0,
+          hasSufficientHistory: false,
+          historyNote: 'No real sales yet',
+          summary: {
+            totalRevenue: 0,
+            taxCollected: 0,
+            grossProfit: 0,
+            profitMarginPercent: 0,
+            totalTransactions: 0,
+            averageOrderValue: 0,
+            lowStockCount: 0,
+            outOfStockCount: 0,
+          },
+          salesTrend: [],
+          categoryPerformance: [],
+          bestsellingProducts: [],
+          lowStockProducts: [],
+          outOfStockProducts: [],
+          slowMovingProducts: [],
+          restockRecommendations: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+    globalThis.fetch = fetchMock
+    const insights = await insightsService.getInsights('30d', true)
+    expect(insights.excludeDemo).toBe(true)
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/insights?range=30d&excludeDemo=true')
   })
 })

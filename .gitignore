@@ -1,10 +1,16 @@
 # Dependencies
 node_modules/
 frontend/node_modules/
+desktop/node_modules/
 
-# Production builds
+# Production builds & Desktop Packaging
 dist/
 frontend/dist/
+desktop/dist/
+desktop/dist-electron/
+desktop/dist-installer/
+backend/dist/
+backend/build/
 build/
 
 # Environment variables & secrets
@@ -20,10 +26,13 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+.venv*/
 backend/.venv/
+backend/.venv*/
 venv/
 *.egg-info/
 .pytest_cache/
+*.spec.bak
 
 # Logs & OS files
 *.log

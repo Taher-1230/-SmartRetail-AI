@@ -17,6 +17,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useToast } from '@/hooks/useToast'
+import { desktopBridge } from '@/runtime/desktopBridge'
 import type { PrinterFormat, StoreSettings, Transaction } from '@/types'
 import { formatIndianDateTime, formatINR } from '@/utils/formatters'
 import { generateInvoicePdf } from '@/utils/pdfInvoice'
@@ -34,7 +36,9 @@ export function InvoicePrintModal({
   transaction,
   settings,
 }: InvoicePrintModalProps) {
+  const { showToast } = useToast()
   const [selectedFormat, setSelectedFormat] = useState<PrinterFormat | null>(null)
+  const [busyAction, setBusyAction] = useState<'print' | 'pdf' | null>(null)
   const format = selectedFormat ?? settings.defaultPrinterFormat ?? '80MM'
 
   if (!transaction) return null
@@ -56,6 +60,86 @@ export function InvoicePrintModal({
   const storeLogo = isLegacy ? null : (transaction.storeLogoSnapshot ?? null)
   const footerText = isLegacy ? '' : (transaction.invoiceFooterSnapshot ?? '')
   const policyText = isLegacy ? '' : (transaction.returnPolicySnapshot ?? '')
+
+  const buildDesktopPayload = () => ({
+    kind: 'invoice' as const,
+    format,
+    invoiceNumber: transaction.invoiceNumber,
+    createdAt: formatIndianDateTime(transaction.createdAt),
+    billType: transaction.billType,
+    storeName: storeTitle,
+    storeAddress,
+    storePhone,
+    storeGstin,
+    customerName: transaction.customerName,
+    customerPhone: transaction.customerPhone ?? '',
+    paymentMethod: transaction.paymentMethod,
+    subtotal: transaction.subtotal,
+    discountTotal: transaction.discountTotal,
+    taxAmount: transaction.taxAmount,
+    cgstAmount: transaction.cgstAmount ?? 0,
+    sgstAmount: transaction.sgstAmount ?? 0,
+    igstAmount: transaction.igstAmount ?? 0,
+    totalAmount: transaction.totalAmount,
+    footerText,
+    returnPolicy: policyText,
+    items: transaction.items.map((item) => ({
+      name: item.productName,
+      sku: item.sku,
+      hsnCode: item.hsnCode ?? null,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      taxRate: item.taxRate ?? null,
+      lineTotal: item.lineTotal,
+    })),
+  })
+
+  const handleDownloadPdf = async () => {
+    if (!desktopBridge.isDesktop()) {
+      generateInvoicePdf(transaction, settings, format)
+      return
+    }
+    setBusyAction('pdf')
+    try {
+      const res = await desktopBridge.saveDocumentPdf(
+        buildDesktopPayload(),
+        `${transaction.invoiceNumber}_${format}.pdf`,
+      )
+      if (res?.status === 'saved') {
+        showToast({ variant: 'success', title: 'PDF saved', description: res.filePath ?? 'Saved.' })
+      } else if (res?.status === 'failed') {
+        showToast({ variant: 'error', title: 'PDF export failed', description: res.message })
+      }
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handlePrint = async () => {
+    if (!desktopBridge.isDesktop()) {
+      window.print()
+      return
+    }
+    setBusyAction('print')
+    try {
+      const info = await desktopBridge.getRuntimeInfo()
+      const res = await desktopBridge.printDocument(buildDesktopPayload(), {
+        deviceName: info?.preferences.defaultReceiptPrinter ?? null,
+        silent: false,
+      })
+      if (res?.status === 'submitted') {
+        showToast({
+          variant: 'success',
+          title: 'Print job submitted',
+          description: res.message,
+        })
+      } else if (res?.status === 'failed') {
+        showToast({ variant: 'error', title: 'Print failed', description: res.message })
+      }
+    } finally {
+      setBusyAction(null)
+    }
+  }
 
   const containerWidthClass =
     format === 'A4'
@@ -285,12 +369,13 @@ export function InvoicePrintModal({
           <Button
             type="button"
             variant="secondary"
-            onClick={() => generateInvoicePdf(transaction, settings, format)}
+            disabled={busyAction !== null}
+            onClick={() => void handleDownloadPdf()}
           >
             <Download className="h-4 w-4" />
             Download PDF ({format})
           </Button>
-          <Button type="button" onClick={() => window.print()}>
+          <Button type="button" disabled={busyAction !== null} onClick={() => void handlePrint()}>
             <Printer className="h-4 w-4" />
             Print ({format})
           </Button>

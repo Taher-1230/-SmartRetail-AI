@@ -1,0 +1,37 @@
+$ErrorActionPreference = "Stop"
+
+$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+$FrontendDir = Join-Path $RepoRoot "frontend"
+$DesktopDir = Join-Path $RepoRoot "desktop"
+
+Write-Host "[1/4] Building React frontend production bundle..."
+& npm --prefix $FrontendDir run build
+if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
+
+Write-Host "[2/4] Freezing Python FastAPI backend with PyInstaller..."
+& powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build-backend.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Backend packaging failed." }
+
+Write-Host "[3/4] Compiling Electron desktop TypeScript..."
+& npm --prefix $DesktopDir run build
+if ($LASTEXITCODE -ne 0) { throw "Desktop TypeScript build failed." }
+
+Write-Host "[4/4] Packaging Windows NSIS x64 installer..."
+$InstallerDir = Join-Path $DesktopDir "dist-installer"
+if (Test-Path $InstallerDir) { Remove-Item -Recurse -Force $InstallerDir }
+
+& npm --prefix $DesktopDir run package:win
+if ($LASTEXITCODE -ne 0) { throw "electron-builder packaging failed." }
+
+$InstallerExe = Join-Path $InstallerDir "SmartRetail-Setup-0.1.0.exe"
+if (-not (Test-Path $InstallerExe)) {
+    throw "Expected installer not found at $InstallerExe"
+}
+
+$Hash = (Get-FileHash -Algorithm SHA256 -Path $InstallerExe).Hash.ToLowerInvariant()
+$ChecksumFile = "$InstallerExe.sha256"
+"$Hash  SmartRetail-Setup-0.1.0.exe" | Out-File -FilePath $ChecksumFile -Encoding ascii
+
+$SizeBytes = (Get-Item $InstallerExe).Length
+Write-Host "Installer created: $InstallerExe ($SizeBytes bytes)"
+Write-Host "SHA-256: $Hash"

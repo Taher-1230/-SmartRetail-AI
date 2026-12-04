@@ -25,7 +25,7 @@ const NAV_ITEMS = [
   { label: 'Suppliers', to: '/suppliers', icon: Building2, adminOnly: false },
   { label: 'Purchases', to: '/purchases', icon: ClipboardList, adminOnly: true },
   { label: 'Transactions', to: '/transactions', icon: Receipt, adminOnly: false },
-  { label: 'AI Intelligence', to: '/ai-intelligence', icon: LineChart, adminOnly: false },
+  { label: 'Business Insights', to: '/business-insights', icon: LineChart, adminOnly: false },
   { label: 'Settings', to: '/settings', icon: Settings, adminOnly: false },
 ] as const
 

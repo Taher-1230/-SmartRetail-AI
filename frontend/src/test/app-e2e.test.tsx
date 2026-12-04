@@ -452,6 +452,43 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
       })
     }
 
+    if (path === '/api/insights' && method === 'GET') {
+      return jsonResponse({
+        rangeKey: '30d',
+        excludeDemo: true,
+        actualTransactionsCount: 1,
+        demoTransactionsExcludedCount: 1,
+        hasSufficientHistory: false,
+        historyNote: 'Computed strictly from 1 actual transaction(s); 1 demo/test record(s) excluded.',
+        summary: {
+          totalRevenue: 1000,
+          taxCollected: 0,
+          grossProfit: 400,
+          profitMarginPercent: 40,
+          totalTransactions: 1,
+          averageOrderValue: 1000,
+          lowStockCount: 0,
+          outOfStockCount: 0,
+        },
+        salesTrend: [{ dateKey: '2026-12-02', label: '02 Dec', revenue: 1000, profit: 400, transactions: 1 }],
+        categoryPerformance: [{ category: 'Travelling Bags', revenue: 1000, unitsSold: 1 }],
+        bestsellingProducts: [
+          {
+            productId: 'prod-1',
+            productName: 'Skyline Hardside Cabin Trolley',
+            sku: 'SR-TB-001',
+            category: 'Travelling Bags',
+            unitsSold: 1,
+            revenue: 1000,
+          },
+        ],
+        lowStockProducts: [],
+        outOfStockProducts: [],
+        slowMovingProducts: [],
+        restockRecommendations: [],
+      })
+    }
+
     return jsonResponse({ detail: 'Not found', code: 'NOT_FOUND' }, 404)
   })
 }
@@ -461,6 +498,7 @@ describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () 
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+    delete window.smartretailDesktop
   })
 
   it('authenticates via /api/auth/login, loads dashboard/catalog/POS/inventory, executes checkout, and signs out', async () => {
@@ -572,5 +610,52 @@ describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () 
     await user.type(lookupInput, 'INV-20261201-0001')
     await user.click(within(dialog).getByRole('button', { name: /lookup/i }))
     expect(await within(dialog).findByText('Skyline Hardside Cabin Trolley')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: /^close$/i }))
+
+    await user.click(screen.getByRole('link', { name: /^business insights$/i }))
+    expect(await screen.findByRole('heading', { name: /business insights/i })).toBeInTheDocument()
+    expect(await screen.findByText(/rule-based restocking alerts/i)).toBeInTheDocument()
+    expect(screen.getByText(/insufficient genuine sales history/i)).toBeInTheDocument()
+  })
+
+  it('displays honest Database Setup Required screen in Desktop mode when unconfigured', async () => {
+    window.smartretailDesktop = {
+      isDesktop: true,
+      getRuntimeInfo: vi.fn().mockResolvedValue({
+        isDesktop: true,
+        appName: 'SmartRetail',
+        appVersion: '0.1.0',
+        isPackaged: true,
+        platform: 'win32',
+        arch: 'x64',
+        apiOrigin: 'http://127.0.0.1:59001',
+        backendStatus: {
+          phase: 'unconfigured',
+          databaseStatus: 'unconfigured',
+          port: 59001,
+          apiOrigin: 'http://127.0.0.1:59001',
+          errorMessage: null,
+          logs: [],
+        },
+        dataDirectories: {
+          bucket: 'app',
+          root: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app',
+          data: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\data',
+          logs: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\logs',
+          backups: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\backups',
+          exports: 'C:\\Users\\Test\\AppData\\Local\\SmartRetail\\app\\exports',
+        },
+        preferences: {
+          defaultReceiptPrinter: null,
+          defaultBarcodePrinter: null,
+          silentPrintEnabled: false,
+        },
+      }),
+      onBackendStatus: () => () => {},
+    }
+
+    render(<App />)
+    expect(await screen.findByText(/database setup required/i)).toBeInTheDocument()
+    expect(screen.getByText(/SmartRetail\\app/i)).toBeInTheDocument()
   })
 })

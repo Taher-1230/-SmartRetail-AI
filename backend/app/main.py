@@ -1,10 +1,15 @@
+import hashlib
+import hmac
+import re
+import secrets
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from app.config import get_settings
 from app.database import DatabaseConfigurationError, get_engine
@@ -13,6 +18,7 @@ from app.routers import (
     categories,
     dashboard,
     import_export,
+    insights,
     inventory,
     products,
     purchases,
@@ -24,24 +30,28 @@ from app.routers import (
 )
 from app.utils.errors import ApiError, api_error_handler, validation_error_handler
 
+NONCE_RE = re.compile(r"^[A-Fa-f0-9]{16,64}$")
+
 settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.3.0",
-    docs_url="/api/docs" if settings.app_env != "production" else None,
+    version="0.4.0",
+    docs_url="/api/docs" if settings.app_env != "production" and not settings.desktop_mode else None,
     redoc_url=None,
+    openapi_url="/openapi.json" if settings.app_env != "production" and not settings.desktop_mode else None,
 )
 
 
 @app.middleware("http")
 async def csrf_protection_middleware(request: Request, call_next):
     """Protect cookie-authenticated state-changing requests from CSRF attacks."""
+    current = get_settings()
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         auth_header = request.headers.get("authorization", "")
-        has_cookie = settings.cookie_name in request.cookies
+        has_cookie = current.cookie_name in request.cookies
         if has_cookie and not auth_header.lower().startswith("bearer "):
-            allowed = set(settings.cors_origin_list)
+            allowed = set(current.cors_origin_list)
             origin = request.headers.get("origin")
             referer = request.headers.get("referer")
             if origin:
@@ -77,16 +87,83 @@ async def csrf_protection_middleware(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def desktop_token_middleware(request: Request, call_next):
+    """Enforce per-launch desktop authentication token for all non-OPTIONS API routes in desktop mode."""
+    current = get_settings()
+    if not current.desktop_mode:
+        return await call_next(request)
+
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
+    token_configured = bool(current.desktop_token and len(current.desktop_token) >= 32)
+    path = request.url.path
+
+    if path == "/health":
+        return await call_next(request)
+
+    if not token_configured:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Desktop security configuration is missing. Fail-closed protection active.",
+                "code": "DESKTOP_SECURITY_UNCONFIGURED",
+            },
+        )
+
+    supplied = request.headers.get("x-smartretail-desktop-token", "")
+    if not supplied or not secrets.compare_digest(supplied, current.desktop_token):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "detail": "Forbidden: missing or invalid local desktop session token.",
+                "code": "DESKTOP_ACCESS_DENIED",
+            },
+        )
+
+    return await call_next(request)
+
+
+# Register CORSMiddleware last so it runs outermost and answers OPTIONS preflights cleanly.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Idempotency-Key", "X-Requested-With"],
+    allow_headers=[
+        "Content-Type",
+        "Authorization",
+        "Idempotency-Key",
+        "X-Requested-With",
+    ],
 )
+
+
+async def database_configuration_handler(_request: Request, _exc: DatabaseConfigurationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Database is not configured. Complete setup before using retail operations.",
+            "code": "DATABASE_UNCONFIGURED",
+        },
+    )
+
+
+async def database_operational_handler(_request: Request, _exc: OperationalError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Database connection is currently unavailable.",
+            "code": "DATABASE_UNAVAILABLE",
+        },
+    )
+
 
 app.add_exception_handler(ApiError, api_error_handler)  # type: ignore[arg-type]
 app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
+app.add_exception_handler(DatabaseConfigurationError, database_configuration_handler)  # type: ignore[arg-type]
+app.add_exception_handler(OperationalError, database_operational_handler)  # type: ignore[arg-type]
 
 app.include_router(auth.router)
 app.include_router(users.router)
@@ -100,16 +177,62 @@ app.include_router(purchases.router)
 app.include_router(returns.router)
 app.include_router(import_export.router)
 app.include_router(dashboard.router)
+app.include_router(insights.router)
 
 
 @app.get("/health", tags=["System"])
-def health_check() -> dict[str, str]:
+def health_check(
+    nonce: str | None = Query(default=None),
+) -> JSONResponse:
+    current = get_settings()
+    mode = "desktop" if current.desktop_mode else "web"
+    headers: dict[str, str] = {}
+
+    if (
+        current.desktop_mode
+        and nonce
+        and NONCE_RE.match(nonce)
+        and current.desktop_token
+        and len(current.desktop_token) >= 32
+    ):
+        proof = hmac.new(
+            current.desktop_token.encode("utf-8"),
+            nonce.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        headers["X-SmartRetail-Desktop-Proof"] = proof
+
     try:
         engine = get_engine()
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        return {"status": "ok", "database": "connected"}
+        return JSONResponse(
+            status_code=200,
+            content={"status": "ok", "database": "connected", "mode": mode},
+            headers=headers,
+        )
     except DatabaseConfigurationError:
-        return {"status": "degraded", "database": "unconfigured"}
+        return JSONResponse(
+            status_code=200,
+            content={"status": "degraded", "database": "unconfigured", "mode": mode},
+            headers=headers,
+        )
     except Exception:
-        return {"status": "degraded", "database": "unreachable"}
+        return JSONResponse(
+            status_code=200,
+            content={"status": "degraded", "database": "unreachable", "mode": mode},
+            headers=headers,
+        )
+
+
+@app.post("/_internal/shutdown", tags=["System"])
+def internal_desktop_shutdown(request: Request) -> JSONResponse:
+    """Gracefully stop the local Uvicorn process in desktop mode (protected by desktop_token_middleware)."""
+    current = get_settings()
+    if not current.desktop_mode:
+        return JSONResponse(status_code=404, content={"detail": "Not found", "code": "NOT_FOUND"})
+
+    server = getattr(request.app.state, "uvicorn_server", None)
+    if server is not None:
+        server.should_exit = True
+    return JSONResponse(status_code=200, content={"status": "shutting_down"})
