@@ -1,6 +1,6 @@
 # SmartRetail — Offline Backup & Atomic Restore Guide
 
-SmartRetail uses SQLite's native **Online Backup API** (`sqlite3.Connection.backup()`) paired with SHA-256 verification and exclusive maintenance-mode restoration so live billing is never corrupted by raw file copying.
+SmartRetail uses SQLite's **Online Backup API** (`sqlite3.Connection.backup()`) with SHA-256 verification. The [Day 5 verification report](DAY5_TEST_REPORT.md#findings-that-prevent-a-merge) documents the restore limitations. Use a disposable ledger to verify restore behavior.
 
 ---
 
@@ -12,19 +12,19 @@ SmartRetail uses SQLite's native **Online Backup API** (`sqlite3.Connection.back
 | **Isolated Demo Mode** | `%LOCALAPPDATA%\SmartRetail\app\demo\backups\` | Not shared with production |
 
 Each backup creates:
-- `smartretail_{env}_{YYYYMMDD_HHMMSS}_{TRIGGER}.db`
-- `smartretail_{env}_{YYYYMMDD_HHMMSS}_{TRIGGER}.db.json` (metadata sidecar: `backupId`, `createdAt`, `triggerType`, `environment`, `schemaVersion`, `dbInstanceId`, `sha256`, `sizeBytes`, `recordCounts`)
+- `smartretail-<environment>-<trigger>-<UTC timestamp>-<id>.db`
+- A corresponding `.db.meta.json` sidecar containing the snapshot SHA-256 and ledger metadata.
 
-Triggers: `MANUAL`, `AUTO_DAILY`, `CATCH_UP`, `PRE_MIGRATION`, `PRE_RESTORE_SAFETY`.
+Common trigger values include `MANUAL`, `CATCH_UP`, `PRE_MIGRATION`, and `PRE_RESTORE`.
 
 ---
 
 ## 2. Creating & Automating Backups
 
 1. **Automatic Launch Backup & Catch-Up (`autoBackupEnabled = true` by default):**
-   - Runs safely on desktop startup (`desktop_entry.py` / `backup_service.run_catchup_backup_if_needed`) when no backup exists for the current local day.
+   - Runs at desktop startup via `backup_service.maybe_run_catchup_backup` when the last backup predates the current UTC date.
    - Automatically copies to `customBackupDir` if configured and accessible.
-   - Prunes managed snapshots beyond `backupRetentionCount` (default `14`), preserving at least the configured count while always keeping pre-restore safety backups as long as retention permits.
+   - Applies automatic retention to managed catch-up and automatic snapshots. The default is `14`. Manual and pre-restore snapshots are outside that pruning path.
 2. **Manual Backup Anytime (Admin Only):**
    - Open **Settings → Local SQLite Backups, Staged Restore & Environment Mode → Create Backup Now**.
    - Click **Browse** next to **External Backup Folder** to select a USB drive or external folder via native Windows Explorer dialog, then click **Save Policy**.
@@ -46,7 +46,7 @@ Triggers: `MANUAL`, `AUTO_DAILY`, `CATCH_UP`, `PRE_MIGRATION`, `PRE_RESTORE_SAFE
 
 ## 4. Exclusive Staged Atomic Restore Workflow
 
-Restoring an active database never happens while open HTTP/SQLite workers are serving billing traffic:
+The desktop path stops the local backend before starting its maintenance process.
 
 1. **User Confirmation:** Admin selects a verified local snapshot or external `.db` file and must explicitly type `RESTORE` (plus confirm cross-instance checkbox if moving from another computer).
 2. **Engine Shutdown & Session Wipe (`desktop/src/ipc-handlers.ts`):**
@@ -54,9 +54,9 @@ Restoring an active database never happens while open HTTP/SQLite workers are se
    - Clears `HttpOnly` auth cookies in Electron session storage so pre-restore sessions cannot persist.
 3. **Exclusive Staged Swap (`desktop_entry.py --restore-file` → `execute_staged_atomic_restore`):**
    - Re-verifies the candidate inside `staging/`.
-   - Saves a **Pre-Restore Safety Backup** (`PRE_RESTORE_SAFETY`) of the current live database before touching it.
-   - Writes `staging/restore-pending.json` crash-recovery sentinel, swaps the staging file atomically onto `smartretail.db` (removing stale `-wal`/`-shm` sidecars), updates `db-state.json`, invalidates active user `token_version`s if needed, and removes `restore-pending.json`.
-   - On startup, if an unexpected crash ever happened mid-swap, `sqlite_bootstrap.py` detects `restore-pending.json` and reconciles automatically.
+   - Saves a **Pre-Restore Safety Backup** (`PRE_RESTORE`) of the current live database before touching it.
+   - Writes `config/restore-pending.json` crash-recovery sentinel, swaps the staging file atomically onto `smartretail.db` (removing stale `-wal`/`-shm` sidecars), updates `db-state.json`, invalidates active user `token_version`s if needed, and removes `restore-pending.json`.
+   - Startup detects `restore-pending.json` and attempts to reconcile a staged or previous database. The interrupted-swap behavior with WAL sidecars remains an open Day 5 finding.
 4. **Clean Restart:** Electron starts FastAPI again cleanly and prompts administrator sign-in against the restored data.
 
 ---

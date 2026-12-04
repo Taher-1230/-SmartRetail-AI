@@ -262,15 +262,13 @@ export class BackendManager {
       PYTHONUNBUFFERED: '1',
     }
 
-    if (this.opts.isPackaged) {
+    const inDemo = this.activeEnvironment === 'demo'
+    if (this.opts.isPackaged || inDemo) {
       childEnv.SMARTRETAIL_IGNORE_DOTENV = '1'
-      if (this.opts.databaseUrl && this.opts.databaseUrl.trim()) {
-        childEnv.DATABASE_URL = this.opts.databaseUrl.trim()
-      } else {
-        delete childEnv.DATABASE_URL
-      }
-    } else if (this.opts.databaseUrl !== undefined && this.opts.databaseUrl.trim()) {
-      childEnv.DATABASE_URL = this.opts.databaseUrl.trim()
+    }
+    const databaseUrl = this.opts.databaseUrl?.trim()
+    if (!inDemo && databaseUrl) {
+      childEnv.DATABASE_URL = databaseUrl
     } else {
       delete childEnv.DATABASE_URL
     }

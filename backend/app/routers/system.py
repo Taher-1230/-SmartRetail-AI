@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from app.config import get_settings
 from app.database import is_maintenance_mode
@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/system", tags=["System"])
 
 
 @router.get("/status", response_model=SystemStatusRead)
-def get_system_status() -> SystemStatusRead:
+def get_system_status(request: Request) -> SystemStatusRead:
     """Report current runtime environment, SQLite/PostgreSQL status, onboarding state, and recovery options."""
     settings = get_settings()
     if is_maintenance_mode():
@@ -26,7 +26,12 @@ def get_system_status() -> SystemStatusRead:
             recovery_enabled=settings.local_recovery_enabled,
         )
 
-    boot = sqlite_bootstrap.inspect_runtime_bootstrap_status()
+    boot = None
+    if settings.uses_managed_desktop_database:
+        boot = getattr(request.app.state, "bootstrap_status", None)
+    if boot is None:
+        boot = sqlite_bootstrap.inspect_runtime_bootstrap_status()
+
     recoverable = []
     if boot.database_dialect == "sqlite" and (settings.desktop_mode or boot.database_status == "recovery_required"):
         paths = resolve_app_data_paths(

@@ -326,9 +326,16 @@ def test_csrf_protection_on_cookie_mutations(
     assert form_csrf.status_code == 403
     assert form_csrf.json()["code"] == "CSRF_CONTENT_TYPE_DENIED"
 
-    # Bearer token client without cookie CSRF dependency still works cleanly
-    client.cookies.clear()
     bearer = create_access_token(subject=str(admin.id), role=admin.role)
+    mixed_credentials = client.post(
+        "/api/products/generate-barcode",
+        headers={"Authorization": f"Bearer {bearer}", "Origin": "https://untrusted.example"},
+    )
+    assert mixed_credentials.status_code == 403
+    assert mixed_credentials.json()["code"] == "CSRF_ORIGIN_DENIED"
+
+    # A bearer-only client is independent of browser cookies.
+    client.cookies.clear()
     ok_bearer = client.post(
         "/api/products/generate-barcode",
         headers={"Authorization": f"Bearer {bearer}", "Origin": "https://external-cli.example"},

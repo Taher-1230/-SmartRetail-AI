@@ -73,6 +73,10 @@ class Settings(BaseSettings):
         return [origin.strip().rstrip("/") for origin in self.cors_origins.split(",") if origin.strip()]
 
     @property
+    def uses_managed_desktop_database(self) -> bool:
+        return self.desktop_mode and (self.active_env == "demo" or not self.database_url.strip())
+
+    @property
     def local_recovery_enabled(self) -> bool:
         """Restrict browser-less local recovery endpoints to desktop/test mode or explicit local opt-in."""
         return bool(self.desktop_mode or self.app_env == "test" or self.allow_local_recovery)

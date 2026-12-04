@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.dependencies.auth import require_admin, require_admin_claims
+from app.dependencies.auth import require_admin
 from app.models import StoreSetting, User
 from app.schemas.setup_backup import (
     BackupCreateRequest,
@@ -21,7 +21,6 @@ from app.schemas.setup_backup import (
 from app.services import backup_service
 from app.utils.app_paths import resolve_app_data_paths
 from app.utils.errors import ApiError
-from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/backups", tags=["Backups"])
 
@@ -54,7 +53,7 @@ def list_backups(
 @router.post("", response_model=BackupRecordRead, status_code=201)
 def create_backup(
     payload: BackupCreateRequest,
-    _claims: TokenClaims = Depends(require_admin_claims),
+    _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> BackupRecordRead:
     # Enforce external_dir from verified StoreSetting unless local desktop admin configured it

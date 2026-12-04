@@ -4,7 +4,7 @@
 
 - **Windows 10 / 11 (x64)**
 - **Python 3.14.3** (dev `.venv` + isolated packaging `.venv-pack`)
-- **Node.js 22+ & npm** (`frontend/node_modules` and `desktop/node_modules`)
+- **Node.js 24.14.0 and npm 11.9.0** were used for the Day 5 review.
 - **PowerShell 5.1+**
 
 ---
@@ -36,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File scripts\dev-desktop.ps1
 
 In development mode:
 - Data/logs/preferences write to `%LOCALAPPDATA%\SmartRetail\dev\`.
-- Local `backend/.env` is read unless `SMARTRETAIL_IGNORE_DOTENV=1` is set.
+- Unpackaged Real Store may load `backend/.env`. For offline development against a disposable ledger, use the scoped environment specified in [AGENTS.md](../AGENTS.md).
 
 ---
 
@@ -70,8 +70,8 @@ Get-FileHash -Algorithm SHA256 desktop\dist-installer\SmartRetail-Setup-0.2.1.ex
 
 ## 5. Packaged Configuration & Security Notes
 
-- **Zero Bundled Credentials & Automatic Offline SQLite:** Neither `.env` nor database URLs/keys are packaged inside the installer. On Day 5 (`0.2.0`), when no `database.json` override is present, SmartRetail automatically initializes offline SQLite (`%LOCALAPPDATA%\SmartRetail\app\data\smartretail.db`) via Alembic `0001`–`0005` and opens the 5-step **Offline Store Setup Wizard**.
-- **Windows DPAPI Session Signing:** Per-environment JWT signing secrets (`jwt-secret-production.dpapi`, `jwt-secret-demo.dpapi`) are encrypted via Electron `safeStorage` (Windows DPAPI) inside `%LOCALAPPDATA%\SmartRetail\app\config\`; packaged mode fails closed rather than storing keys in plaintext.
-- **Optional PostgreSQL Override (`database.json`):** Advanced setups targeting an external PostgreSQL server can place `{"databaseUrl": "postgresql+psycopg://..."}` inside `%LOCALAPPDATA%\SmartRetail\app\config\database.json`.
-- **Installer Behavior:** NSIS per-user installation (`perMachine: false`), Desktop & Start Menu shortcuts, and `deleteAppDataOnUninstall: false` so shop data, printer preferences, backups, and logs survive `0.1.0 → 0.2.0` upgrades and uninstalls.
-- **Unsigned Installer Caveat:** `SmartRetail-Setup-0.2.0.exe` is an unsigned release build (no Authenticode certificate yet); Windows SmartScreen may prompt once during manual installation.
+- **Zero Bundled Credentials & Automatic Offline SQLite:** Neither `.env` nor database URLs/keys are packaged inside the installer. In Day 5 (`0.2.1`), when no `database.json` override is present, SmartRetail automatically initializes offline SQLite (`%LOCALAPPDATA%\SmartRetail\app\data\smartretail.db`) via Alembic `0001`–`0005` and opens the 5-step **Offline Store Setup Wizard**.
+- **Windows DPAPI Session Signing:** Per-environment JWT signing secrets (`jwt-secret-production.dpapi`, `jwt-secret-demo.dpapi`) are encrypted via Electron `safeStorage` (Windows DPAPI) inside `%LOCALAPPDATA%\SmartRetail\app\config\`; packaged mode requires DPAPI availability.
+- **Optional PostgreSQL Override (`database.json`):** Advanced setups targeting an external PostgreSQL server can place `{"databaseUrl": "postgresql+psycopg://..."}` inside `%LOCALAPPDATA%\SmartRetail\app\config\database.json`. This applies to Real Store. Demo Mode uses its own managed SQLite database.
+- **Installer Behavior:** NSIS per-user installation (`perMachine: false`), Desktop & Start Menu shortcuts, and `deleteAppDataOnUninstall: false` so shop data, printer preferences, backups, and logs survive `0.1.0 → 0.2.1` upgrades and uninstalls.
+- **Unsigned Installer Caveat:** `SmartRetail-Setup-0.2.1.exe` is unsigned. Windows SmartScreen may prompt during installation.

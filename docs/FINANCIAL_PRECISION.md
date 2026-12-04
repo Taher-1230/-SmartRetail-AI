@@ -1,6 +1,6 @@
 # SmartRetail — Monetary Precision & Tax/Costing Accounting Specification
 
-SmartRetail enforces exact decimal-free financial representation across both PostgreSQL (`DATABASE_URL`) and offline SQLite (`smartretail.db`) backends (`backend/app/utils/money.py`).
+SmartRetail calculates amounts in Python `Decimal` and stores them using scaled integers in SQLite and `NUMERIC` in PostgreSQL. The shared types are in `backend/app/utils/money.py`.
 
 ---
 
@@ -15,9 +15,10 @@ Binary floating-point numbers (`float`) are **strictly rejected** at all financi
 | `ExactRate` | `NUMERIC(5, 2)` | `INTEGER` in **basis points** (`percent × 100`, `ROUND_HALF_UP`) | `'integer'` |
 
 ### SQL Aggregate Parity Helpers
-To avoid scaling twice when running SQL aggregations (`SUM`, expressions) vs loading ORM instances:
-- `raw_money_expr(column, dialect_name)` scales raw `INTEGER` SQLite columns back by `/ 100.0` (or keeps `ExactMoney` bound comparisons cleanly).
-- `raw_sum_money(db, expr)` and `sum_money_to_decimal(total, dialect_name)` divide raw SQLite `SUM(int_col)` totals by `100` using `Decimal` arithmetic cleanly, producing exact **paise-identical parity** with PostgreSQL `SUM(numeric_col)`.
+SQL aggregates need the stored units before conversion.
+
+- `raw_money_expr(expr, dialect_name)` strips SQLAlchemy result scaling for SQLite so SQL works with the raw integer units.
+- `raw_sum_money(expr, dialect_name)` sums the raw units. `sum_money_to_decimal(dialect_name, raw_value, scale=…)` converts the result once using `Decimal` and the applicable scale.
 
 ---
 
@@ -51,10 +52,10 @@ Defined and verified in `backend/app/services/purchase_service.py` and `backend/
 
 ---
 
-## 4. Verified PostgreSQL vs. SQLite Exact Parity
+## 4. Travel Bag regression and historical parity result
 
-Running the mandatory Day 5 Travel Bag business scenario (`20 @ ₹1000`, sell `3 @ ₹1500` cash, return `1` resellable) against isolated PostgreSQL (`tmp_*` schema) and local SQLite side-by-side (`scratch/pg_vs_sqlite_parity.py`) produced identical totals:
-- **Net Revenue:** `₹3000.00` (`PG == SQLite`)
-- **Gross Profit:** `₹1000.00` (`PG == SQLite`)
-- **Remaining Stock:** `18 units` (`PG == SQLite`)
-- **Inventory Cost Valuation:** `₹18000.00` (`PG == SQLite`)
+The checked-in SQLite test purchases 20 bags at ₹1,000, sells 3 at ₹1,500, and accepts one resellable return. The earlier Day 5 report recorded the same results on temporary PostgreSQL. The current review reran the SQLite case.
+- **Net Revenue:** `₹3000.00`
+- **Gross Profit:** `₹1000.00`
+- **Remaining Stock:** `18 units`
+- **Inventory Cost Valuation:** `₹18000.00`

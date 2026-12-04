@@ -417,6 +417,7 @@ def test_offline_recovery_code_single_use_rate_limit_and_session_invalidation(
 
                 # Old session cookie is now invalidated cleanly (token_version bumped!)
                 assert client.get("/api/auth/me", headers=headers).status_code == 401
+                assert client.post("/api/backups", headers=headers, json={}).status_code == 401
 
                 # Reusing retired code1 fails cleanly and rate-limits after 5 invalid attempts
                 for _ in range(5):
@@ -459,10 +460,15 @@ def test_demo_isolation_and_missing_corrupt_cross_env_backup_protection(monkeypa
         try:
             # 1. Initialize Demo Mode -> separate demo/data/smartretail_demo.db
             _desktop_sqlite_env(monkeypatch, root_dir, active_env="demo", token=token)
-            boot_demo = sqlite_bootstrap.initialize_desktop_sqlite_if_needed()
+            production_db = root_dir / "data" / "smartretail.db"
+            monkeypatch.setenv("DATABASE_URL", f"sqlite+pysqlite:///{production_db.as_posix()}")
+            get_settings.cache_clear()
+
+            boot_demo = sqlite_bootstrap.inspect_runtime_bootstrap_status()
             assert boot_demo.database_status == "ready"
             assert boot_demo.active_environment == "demo"
-            assert "demo" in (boot_demo.db_path or "").lower()
+            assert Path(boot_demo.db_path or "") == root_dir / "demo" / "data" / "smartretail_demo.db"
+            assert not production_db.exists()
 
             with TestClient(main_app) as demo_client:
                 login_demo = demo_client.post(
@@ -488,9 +494,16 @@ def test_demo_isolation_and_missing_corrupt_cross_env_backup_protection(monkeypa
             _desktop_sqlite_env(monkeypatch, root_dir, active_env="production", token=token)
             boot_prod = sqlite_bootstrap.initialize_desktop_sqlite_if_needed()
             assert boot_prod.database_status == "needs_setup"
+            monkeypatch.setattr(main_app.state, "bootstrap_status", boot_prod, raising=False)
 
+            def fail_on_rebootstrap():
+                pytest.fail("System status must reuse the startup result.")
+
+            monkeypatch.setattr(sqlite_bootstrap, "inspect_runtime_bootstrap_status", fail_on_rebootstrap)
             with TestClient(main_app) as prod_client:
-                prod_client.post(
+                status_before = prod_client.get("/api/system/status", headers=headers)
+                assert status_before.json()["databaseStatus"] == "needs_setup"
+                setup_response = prod_client.post(
                     "/api/setup/complete",
                     headers=headers,
                     json={
@@ -501,6 +514,9 @@ def test_demo_isolation_and_missing_corrupt_cross_env_backup_protection(monkeypa
                         "confirmPassword": "RealPassword!1",
                     },
                 )
+                assert setup_response.status_code == 201
+                status_after = prod_client.get("/api/system/status", headers=headers)
+                assert status_after.json()["databaseStatus"] == "ready"
                 prod_paths = resolve_app_data_paths(
                     app_env="production",
                     desktop_mode=True,
@@ -534,6 +550,21 @@ def test_demo_isolation_and_missing_corrupt_cross_env_backup_protection(monkeypa
             boot_missing = sqlite_bootstrap.initialize_desktop_sqlite_if_needed(prod_paths)
             assert boot_missing.database_status == "recovery_required"
             assert boot_missing.error_code == "MISSING_INITIALIZED_DATABASE"
+            monkeypatch.setattr(main_app.state, "bootstrap_status", boot_missing)
+            with TestClient(main_app) as recovery_client:
+                assert recovery_client.get("/api/system/status", headers=headers).json()["databaseStatus"] == "recovery_required"
+                denied = recovery_client.post(
+                    "/api/auth/login",
+                    headers=headers,
+                    json={"email": "real@shop.in", "password": "RealPassword!1"},
+                )
+                assert denied.status_code == 503
+                assert denied.json()["code"] == "DATABASE_RECOVERY_REQUIRED"
+            assert not prod_paths.db_file.exists()
+
+            prod_paths.db_state_file.write_text("{", encoding="utf-8")
+            boot_corrupt_state = sqlite_bootstrap.initialize_desktop_sqlite_if_needed(prod_paths)
+            assert boot_corrupt_state.database_status == "recovery_required"
             assert not prod_paths.db_file.exists()
         finally:
             main_app.dependency_overrides.update(saved_overrides)

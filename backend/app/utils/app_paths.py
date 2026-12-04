@@ -149,7 +149,7 @@ def read_db_state(paths: AppDataPaths) -> dict[str, object]:
         data = json.loads(paths.db_state_file.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             return data
-        return {"initialized": False}
+        return {"initialized": False, "corruptStateFile": True}
     except Exception:
         return {"initialized": False, "corruptStateFile": True}
 

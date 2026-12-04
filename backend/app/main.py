@@ -54,13 +54,29 @@ app = FastAPI(
 
 @app.middleware("http")
 async def maintenance_mode_middleware(request: Request, call_next):
-    """Block business requests cleanly while backup restoration holds maintenance state."""
+    """Block business requests while the ledger is in maintenance or recovery."""
     if is_maintenance_mode() and request.url.path not in {"/health", "/api/system/status"}:
         return JSONResponse(
             status_code=503,
             content={
                 "detail": "Database maintenance or backup restore is in progress. Please wait.",
                 "code": "MAINTENANCE_MODE",
+            },
+        )
+    boot = getattr(request.app.state, "bootstrap_status", None)
+    path = request.url.path
+    if (
+        boot is not None
+        and boot.database_status == "recovery_required"
+        and get_settings().uses_managed_desktop_database
+        and path.startswith("/api/")
+        and path != "/api/system/status"
+    ):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Restore the local database before using retail operations.",
+                "code": "DATABASE_RECOVERY_REQUIRED",
             },
         )
     return await call_next(request)
@@ -71,9 +87,7 @@ async def csrf_protection_middleware(request: Request, call_next):
     """Protect cookie-authenticated state-changing requests from CSRF attacks."""
     current = get_settings()
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-        auth_header = request.headers.get("authorization", "")
-        has_cookie = current.cookie_name in request.cookies
-        if has_cookie and not auth_header.lower().startswith("bearer "):
+        if request.cookies.get(current.cookie_name):
             allowed = set(current.cors_origin_list)
             origin = request.headers.get("origin")
             referer = request.headers.get("referer")

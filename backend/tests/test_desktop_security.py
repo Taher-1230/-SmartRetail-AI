@@ -93,6 +93,21 @@ def test_unconfigured_database_reports_degraded_and_blocks_api(monkeypatch) -> N
         reset_engine()
 
 
+def test_offline_setup_is_unavailable_in_web_mode(client: TestClient) -> None:
+    response = client.post(
+        "/api/setup/complete",
+        json={
+            "storeName": "Test Store",
+            "adminName": "Test Owner",
+            "adminEmail": "owner@smartretail.example",
+            "adminPassword": "TestOnly!2026",
+            "confirmPassword": "TestOnly!2026",
+        },
+    )
+    assert response.status_code == 404
+    assert response.json()["code"] == "SETUP_UNAVAILABLE"
+
+
 def test_desktop_entry_rejects_non_loopback_and_sanitizes_logs(monkeypatch) -> None:
     assert desktop_entry_main(["--host", "0.0.0.0", "--port", "8000"]) == 2
 

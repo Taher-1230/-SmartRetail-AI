@@ -1,6 +1,6 @@
 # SmartRetail — Offline SQLite Architecture (Day 5)
 
-SmartRetail Desktop (`v0.2.0`) runs locally on Windows 10/11 (x64) without internet access or external cloud dependencies by pairing the Electron 35 shell and local FastAPI engine with an embedded SQLite 3 database (`3.50.4`).
+SmartRetail Desktop (`v0.2.1`) runs locally on Windows 10/11 (x64) without internet access or external cloud dependencies by pairing the Electron 35 shell and local FastAPI engine with an embedded SQLite 3 database (`3.50.4`).
 
 ---
 
@@ -15,7 +15,7 @@ All writable files reside inside `%LOCALAPPDATA%\SmartRetail\{bucket}\` (`deskto
 | `test` | `APP_ENV=test` / Vitest (`NODE_ENV=test`) | `%LOCALAPPDATA%\SmartRetail\test\...` (unit tests use isolated temp dirs or `:memory:`) | Isolated temp / `demo/` dir |
 
 - Active environment selection (`production` vs `demo`) is persisted in `config/active-env.json` and passed to FastAPI via `SMARTRETAIL_ACTIVE_ENV`.
-- Real business operations (`smartretail.db`) and Demo Mode (`smartretail_demo.db`) occupy separate folders, separate SQLite files, separate `backups/`, `staging/`, `exports/`, and `logs/` folders, and separate Windows DPAPI JWT signing secrets (`config/jwt-secret-production.dpapi` vs `config/jwt-secret-demo.dpapi`).
+- Real Store and Demo Mode use separate SQLite databases and separate backup, staging, and export folders. They use per-environment Windows DPAPI signing secrets. Demo Mode uses managed SQLite even when Real Store has an explicit database URL. Runtime diagnostic logs use the bucket's base `logs/` folder.
 
 ---
 
@@ -35,7 +35,7 @@ PRAGMA journal_mode = WAL; -- applied on file-backed connections
 - **Explicit Write Transactions (`BEGIN IMMEDIATE`):**
   - `_immediate_engines` (`WeakSet` per engine instance) and `run_in_write_transaction(db, fn)` wrap mutating operations in `BEGIN IMMEDIATE` so concurrent writers serialize deterministically without `SQLITE_BUSY` mid-transaction deadlocks.
   - Bounded exponential backoff retries (`OperationalError` `"database is locked"` / `"database is busy"`) handle brief multi-request bursts up to `MAX_WRITE_RETRIES = 4`.
-  - Session `after_flush` guards fail fast in tests/code if writes accumulate inside a non-immediate session transaction without using `run_in_write_transaction`.
+  - The write helper refuses to start if the session has pending ORM changes or an uncommitted ORM flush.
 - **Single-User Offline Session Auth & DPAPI:**
   - JWT signing secrets are generated per environment via CSPRNG and encrypted at rest using Electron `safeStorage` (Windows DPAPI).
   - Packaged production builds **fail closed** if DPAPI encryption is unavailable rather than falling back to plaintext storage.
@@ -63,4 +63,4 @@ SmartRetail records an initialization sentinel in `db-state.json` (`db_instance_
 - **Fresh First Launch:** `db_file` does not exist and no active sentinel exists → creates SQLite DB, runs `alembic upgrade head` (`0005`), checks integrity, and returns `database_status = "needs_setup"` for `production` (launching the 5-step Setup Wizard) or seeds isolated sample data when `active_env == "demo"` (`database_status = "ready"`).
 - **Pre-Migration Backup:** Whenever an existing SQLite DB is behind `head`, SmartRetail captures a hot SQLite Online Backup snapshot in `backups/` **before** invoking Alembic migrations.
 - **Missing or Corrupted Database Protection:** If `db-state.json` indicates the store was previously initialized (`setup_completed = true`), or if `PRAGMA quick_check` / `foreign_key_check` fails, SmartRetail **refuses to recreate a blank database** and transitions directly to `database_status = "recovery_required"`, rendering the **RecoveryScreen** with verified AppData backups and external `.db` restore support.
-- **Interrupted Restore Recovery (`restore-pending.json`):** `sqlite_bootstrap` inspects `staging/restore-pending.json` on startup to complete/reconcile any interrupted atomic swap before opening SQLite engines.
+- **Interrupted Restore Recovery (`restore-pending.json`):** `sqlite_bootstrap` inspects `config/restore-pending.json` on startup to complete/reconcile any interrupted atomic swap before opening SQLite engines.

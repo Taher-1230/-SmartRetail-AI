@@ -138,15 +138,15 @@ def resolve_desktop_app_paths() -> AppDataPaths:
 
 
 def resolve_effective_database_url() -> str:
-    """Resolve effective DB URL: explicit DATABASE_URL or automatic desktop SQLite path."""
+    """Resolve the managed desktop SQLite path or the configured database URL."""
     settings = get_settings()
+    if settings.uses_managed_desktop_database:
+        paths = resolve_desktop_app_paths()
+        return f"sqlite+pysqlite:///{paths.db_file.as_posix()}"
+
     explicit = settings.database_url.strip()
     if explicit:
         return normalize_postgres_url(explicit)
-
-    if settings.desktop_mode:
-        paths = resolve_desktop_app_paths()
-        return f"sqlite+pysqlite:///{paths.db_file.as_posix()}"
 
     raise DatabaseConfigurationError(
         "DATABASE_URL is not configured. Copy backend/.env.example to backend/.env "

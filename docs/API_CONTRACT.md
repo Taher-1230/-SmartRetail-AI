@@ -93,7 +93,7 @@
 
 ### System & First-Time Setup
 - `GET /api/system/status` *(Unauthenticated loopback/local status)* → Returns `{ mode, activeEnvironment, databaseDialect, databaseStatus: "ready" | "needs_setup" | "recovery_required" | "unconfigured" | "maintenance", setupCompleted, hasAdmin, schemaVersion, dbPath, errorCode, message, recoveryEnabled, recoverableBackups[] }`.
-- `POST /api/setup/complete` → Atomically creates `store_settings`, default categories, primary `admin` user, updates `db-state.json`, sets signed session cookie, and returns `{ storeSettings, adminUser, recoveryCode, warning }`. Rejects repeat calls with `409 ALREADY_INITIALIZED`.
+- `POST /api/setup/complete` initializes store settings and the first administrator in the managed offline Real Store. It updates `db-state.json`, sets the signed session cookie, and returns `{ storeSettings, adminUser, recoveryCode, warning }`. Repeat calls return `409 SETUP_ALREADY_COMPLETED`. Other modes return `404 SETUP_UNAVAILABLE`.
 
 ### Offline Authentication Security & Recovery
 - `POST /api/auth/login` → Rate-limited (`10` failures / `5 min` → `429 RATE_LIMITED`).
@@ -105,7 +105,7 @@
 - `GET /api/backups` *(Admin Only)* → Lists managed backup snapshots, SHA-256 verification status, record counts, and backup policy.
 - `POST /api/backups` *(Admin Only)* → Creates hot Online Backup snapshot (and copies to optional `externalDir` if valid).
 - `POST /api/backups/verify` *(Admin Only)* → Strictly scoped to managed backup filenames inside AppData `backups/`; verifies checksum, SQLite header, integrity, schema, and `db_instance_id`.
-- `POST /api/backups/restore` *(Admin Only, `RESTORE` confirmation required)* → Programmatic HTTP staged restore fallback; desktop GUI uses Electron Main exclusive IPC (`desktop:restoreBackupExclusive` → `desktop_entry.py --restore-file`) which stops Uvicorn cleanly before swapping.
+- `POST /api/backups/restore` requires administrator authentication and `RESTORE` confirmation. The HTTP path has a known `503 DRAIN_TIMEOUT` defect. The desktop GUI invokes `desktop:restoreBackupExclusive` and stops Uvicorn before calling `desktop_entry.py --restore-file`. See the [Day 5 restore findings](DAY5_TEST_REPORT.md#findings-that-prevent-a-merge).
 
 ### Business Insights *(Day 4)*
 - `GET /api/insights?range=7d|30d|90d|all&excludeDemo=true|false` *(Authenticated; margins/profit masked for `employee`)* → Real SQL restock alerts, fast/slow movers, and category margins.

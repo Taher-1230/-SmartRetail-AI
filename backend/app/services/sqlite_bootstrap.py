@@ -215,7 +215,7 @@ def initialize_desktop_sqlite_if_needed(paths: AppDataPaths | None = None) -> Bo
 
     # CRITICAL SAFETY RULE: Never silently recreate an empty production DB if an initialized DB disappeared
     if not paths.db_file.exists():
-        if sentinel_initialized and settings.active_env == "production":
+        if settings.active_env == "production" and (sentinel_initialized or sentinel.get("corruptStateFile")):
             return BootstrapStatus(
                 mode="desktop",
                 active_environment="production",
@@ -386,7 +386,7 @@ def inspect_runtime_bootstrap_status() -> BootstrapStatus:
             message=str(exc),
         )
 
-    if db_url.startswith("sqlite") and settings.desktop_mode and not settings.database_url.strip():
+    if settings.uses_managed_desktop_database:
         return initialize_desktop_sqlite_if_needed()
 
     dialect = "sqlite" if db_url.startswith("sqlite") else "postgresql"

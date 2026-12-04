@@ -68,7 +68,7 @@ def complete_first_time_setup(
             tx_db.add(store)
 
         store.setup_completed = True
-        store.setup_mode = "DEMO" if settings.active_env == "demo" else payload.setup_mode
+        store.setup_mode = "DEMO" if settings.active_env == "demo" else "PRODUCTION"
         store.store_name = payload.store_name
         store.owner_name = payload.owner_name
         store.address = payload.address

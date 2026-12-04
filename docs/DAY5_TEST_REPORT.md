@@ -1,54 +1,57 @@
-# SmartRetail — Day 5 Verification & Test Report
+# SmartRetail Day 5 verification report
 
-**Branch:** `feature/day5-offline-desktop`  
-**Build Version:** `0.2.1` (`Windows x64`, `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe`)  
-**Installer Size / SHA-256:** `118,278,114` bytes · `04a14d55ac0a8d15bef9662293867d90138c2583316f6a2e47041ac029f81ac3`  
-**Report Policy:** Every passing result below was directly observed on the final Day 5 (`0.2.1`) codebase and packaged artifacts. Manual user installation/walkthrough of `SmartRetail-Setup-0.2.1.exe` and physical store hardware printing/scanning remain **Pending** prior to merging into `main`.
+- **Review date** 2026-12-04
+- **Checked-out branch** `feature/day5-offline-desktop`
+- **Original Day 5 implementation** `3410f789d6fcf0b71c539cd331ef6905ea9760ed`
+- **Installed build reported by the user** `SmartRetail-Setup-0.2.1.exe`
 
----
+**Merge decision: held.** All checked-in regression suites pass on the corrected source. The HTTP restore failure and the desktop restore authorization and recovery gaps below leave Day 5 unready to merge.
 
-## 1. Automated Test & Static Analysis Results
+## Regression results on the corrected source
 
-| Check / Suite | Command | Result | Scope Verified |
-| --- | --- | --- | --- |
-| **Backend Pytest Suite** | `.\backend\.venv\Scripts\python.exe -m pytest backend\tests -c backend\pytest.ini -v` | **30 passed, 0 failed** | Days 1–4 API/RBAC/tax/WAC/returns + PostgreSQL schema isolation guard + Day 5 offline Setup/Restart/Scenario A/Backup/Restore + DPAPI/Recovery-Code rate-limit & session revocation + Demo isolation & corrupt/cross-env rejection + `0004 -> 0005` integer conversion (no double-scaling) + 10-thread SQLite `BEGIN IMMEDIATE` concurrency + sub-paise WAC & overflow guards. |
-| **Isolated PG vs. SQLite Parity** | `.\backend\.venv\Scripts\python.exe ...\scratch\pg_vs_sqlite_parity.py` (`BypassSandbox: true`, temporary `tmp_*` PG schema) | **PASSED (`PG_VS_SQLITE_EXACT_PARITY_PASS=True`)** | Ran identical Day 5 purchase → sale → return scenario against isolated PostgreSQL schema (`dropped on exit`, `public` untouched) and local SQLite; verified exact paise-for-paise equality (`net_revenue=3000.00`, `gross_profit=1000.00`, `stock=18`, `cost_value=18000.00`). |
-| **Frontend `oxlint` & TypeScript** | `npm --prefix frontend run lint` ; `.\frontend\node_modules\.bin\tsc.cmd -b frontend\tsconfig.json` | **0 warnings, 0 errors** (`77` files); **`tsc -b` exit 0** | Covers `SetupWizardScreen`, `RecoveryScreen`, `DesktopGate`, `SettingsBackupCard`, `SettingsSecurityCard`, `LoginPage` recovery/demo UI, `AppLayout` Demo Mode banner, and preserved web mode. |
-| **Frontend Vitest Unit & E2E** | `npm --prefix frontend test` | **20 passed, 0 failed** (`services.test.ts` 12 + `app-e2e.test.tsx` 8) | Includes `0.2.1` regression tests for Demo Mode switch/reload + login + error-screen recovery, alongside Day 5 setup/backup/recovery and Day 3 POS/returns/RBAC suites. |
-| **Desktop TypeScript & Vitest** | `npm --prefix desktop run lint` ; `npm --prefix desktop test` | **Exit 0**; **9 passed, 0 failed** | Covers dynamic CSP `connect-src` refresh across backend port changes, `desktop:reloadWindow` + `desktop:switchEnvironment` IPC allowlist, DPAPI fail-closed guards, AppData isolation, and print escaping. |
+Windows x64, Python 3.14.3, SQLite 3.50.4, Node 24.14.0, npm 11.9.0.
 
----
-
-## 2. Compiled `0.2.1` Executable & Live Electron GUI Verification
-
-Verified directly against `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe`, `desktop/dist-installer/win-unpacked/resources/backend/smartretail-backend.exe` (`smoke_test_020.py`), and live Electron Chromium CDP execution serving `frontend/dist` (`e2e_packaged_electron_021.py`):
-
-| Check | Result | Verified Evidence |
+| Check | Observed result | Scope |
 | --- | --- | --- |
-| **Packaged Resource Hygiene** | **PASSED** | `win-unpacked/resources/` contains zero `.env*`, `.db`, `.sqlite*`, `.log`, `.dpapi`, or `tests/` files (`packaged_resource_hygiene_clean=true`), and installer SHA-256 matches `SmartRetail-Setup-0.2.1.exe.sha256`. |
-| **Live Electron Demo Mode Switch & GUI Flow (`0.2.1` Fix)** | **PASSED** | Launched Electron (`SMARTRETAIL_SERVE_DIST=1`, `SMARTRETAIL_IGNORE_DOTENV=1`) in isolated temp AppData; clicked **Launch Isolated Demo Mode** -> verified `desktop:switchEnvironment` + `desktop:reloadWindow` updated CSP to the new Demo port, navigated to **Demo Login**, signed in as `demo-admin@smartretail.example`, created `"Packaged E2E Demo Duffle"`, completed POS sale (`stock: 10 -> 9`), closed and reopened verifying DPAPI session & Demo persistence, and clicked **Switch to Real Store** returning to **Offline Store Setup** Step 1 with zero production DB rows. |
-| **Offline Initialization & 5-Step Setup API** | **PASSED** | Launched `smartretail-backend.exe` in a clean temp `SMARTRETAIL_DATA_DIR` with `DATABASE_URL` unset (`SMARTRETAIL_IGNORE_DOTENV=1`); auto-migrated SQLite `0001 -> 0005`, verified HMAC `/health` proof, `"database": "needs_setup"`, and `POST /api/setup/complete` (`201`) returning CSPRNG recovery code. |
-| **Mandatory Business Scenario A (Offline EXE)** | **PASSED** | Travel Bag: purchased `20` @ `₹1,000`, sold `3` @ `₹1,500`, returned `1` resellable → dashboard net revenue `₹3,000.00`, gross profit `₹1,000.00`, remaining stock `18`, cost valuation `₹18,000.00`. |
-| **Backup, Exclusive Restore & Relaunch** | **PASSED** | Created hot SQLite Online Backup (`POST /api/backups`), mutated live DB (`+1` sale), shut down backend (`POST /_internal/shutdown` exit `0`), ran `--verify-backup` & `--restore-file` exclusively, relaunched `.exe`, logged in offline, and confirmed restored figures (`3000.0`, `18`). |
-| **Isolated Demo Mode (`smartretail_demo.db`)** | **PASSED** | Launched compiled `.exe` with `SMARTRETAIL_ACTIVE_ENV=demo`; verified separate `demo/data/smartretail_demo.db` creation and offline logins for both `demo-admin@smartretail.example` (`200`) and `demo-cashier@smartretail.example` (`200`). |
-| **Graceful Shutdown & Process Cleanup** | **PASSED** | All 3 compiled `.exe` lifecycles exited `0` cleanly via `POST /_internal/shutdown` with zero orphaned processes. |
+| Backend Pytest | **31 passed**, 18 deprecation warnings | HTTP and role permissions, checkout and return idempotency, tax, WAC, CSV/XLSX, migration `0004 → 0005`, file-backed concurrency, offline setup and recovery, demo isolation with a database override, snapshots and service-level restore. |
+| Frontend Vitest | **20 passed** across two files | jsdom with mocked FastAPI, including POS, role controls, initial setup, recovery screen, and demo switching. |
+| Frontend lint and build | **Passed** | Oxlint and `tsc -b` exited 0. Vite built the application and warned that the largest minified chunk was 1,712 kB. |
+| Desktop Vitest | **9 passed** | Node-based tests for CSP refresh, loopback security, IPC origin validation, DPAPI behavior with mocks, paths, and print payloads. |
+| Desktop TypeScript lint and build | **Passed** | `tsc --noEmit` and compilation both exited 0. |
+| Separate authenticated HTTP restore check | **Failed** with `503 DRAIN_TIMEOUT` | On a temporary file-backed ledger, setup and snapshot creation succeeded. The restore request waited for its own tracked database dependency. |
 
----
+The isolated SQLite purchase → sale → resellable return test verified ₹3,000.00 net revenue, ₹1,000.00 gross profit, 18 units remaining, and ₹18,000.00 stock cost. This review exercised in-memory and temporary file-backed SQLite. The PostgreSQL schema guards ran, and a live PostgreSQL migration and parity rerun remain pending. The previous Day 5 report recorded an isolated PostgreSQL comparison and packaged executable smoke tests for the original implementation.
 
-## 3. Security & Git Hygiene Audit
+The backend warnings came from Starlette's TestClient, Alembic's missing `path_separator` configuration, and SQLite's deprecated default datetime adapter. Command lines and data isolation instructions are in [AGENTS.md](../AGENTS.md).
 
-- **`git ls-files` Audit:** Zero tracked `.env`, `.db`, `.db-wal`, `.db-shm`, `.sqlite*`, `.dpapi`, `backups/`, `staging/`, `.exe`, or `*.log` artifacts.
-- **Recovery Safety Guards Verified:**
-  - Single-use recovery codes rate-limited (`5` failures / `15 min` → `429`), constant non-enumerating error shape (`401`), session invalidation (`token_version += 1`), and automatic code rotation.
-  - Missing/corrupted initialized production SQLite DB transitions strictly to `recovery_required` instead of recreating an empty schema.
-  - Cross-environment backup restores (`demo` ↔ `production`) and non-SQLite/corrupt files rejected in staging before modifying live data.
-- **Primary Supabase `public` Schema:** Untouched throughout Day 5 (`0005` tested cleanly against isolated `tmp_*` schema only).
+## Corrections verified in this review
 
----
+- Desktop Demo Mode uses its own managed SQLite database even when Real Store specifies a database URL. Desktop Main removes the configured URL and suppresses dotenv loading in the demo child process.
+- First-time setup is limited to the managed offline Real Store and records the environment from runtime settings. Startup status reads reuse the desktop startup result and reflect completed setup. Business API calls are blocked during database recovery, and a corrupt initialization marker with a missing ledger leads to recovery.
+- Cookie-authenticated mutations retain CSRF checks when a bearer header is present. Backup creation requires the current administrator role and session version.
+- Git ignore coverage now includes copied installers, database journals and restore sidecars, and local environment overrides.
 
-## 4. Pending Manual Verification Before `main` Merge
+## Findings that prevent a merge
 
-The following interactive checks on the rebuilt `0.2.1` desktop installer remain **Pending** user execution:
-1. Run `desktop/dist-installer/SmartRetail-Setup-0.2.1.exe` (installing/upgrading on Windows) and confirm launch without internet/Supabase `.env`.
-2. Verify clicking **Launch Isolated Demo Mode** (or **Switch to Real Store** if `active-env.json` is still on `demo`), signing into Demo Mode, then completing the 5-step **Offline Store Setup Wizard** and verifying offline POS billing, restart persistence, and backup/restore.
-3. Physical thermal receipt (`80mm`/`58mm`), A4 invoice, Code 128 barcode label (`40×25 mm`/`50×25 mm`/`A4`), and USB HID scanner hardware calibration remain **Pending** shop hardware availability.
+| Finding | Evidence and impact |
+| --- | --- |
+| HTTP restore stalls during maintenance drain | `POST /api/backups/restore` returns `503 DRAIN_TIMEOUT` on a disposable ledger. The request's `get_db` dependency stays tracked until the handler returns. The service-level restore in Pytest follows a separate path. [HTTP handler](../backend/app/routers/backups.py) and [maintenance tracking](../backend/app/database.py) |
+| Native restore requires a stronger authorization and database identity check | The IPC handler validates the renderer origin and confirmation text. It has no administrator check for a ready ledger. The maintenance CLI passes no expected database instance ID, so the service's cross-instance confirmation guard lacks the target ID. Pre-login recovery also uses this IPC path. [IPC handler](../desktop/src/ipc-handlers.ts) and [maintenance CLI](../backend/desktop_entry.py) |
+| Interrupted restore needs a WAL-safe reconciliation test | Startup can replace the database with the staged file while old `-wal` or `-shm` sidecars still exist. The automated suite exercises a successful swap. It does not cover interruption between renaming the old file and removing its sidecars. [Startup reconciliation](../backend/app/services/sqlite_bootstrap.py) and [restore service](../backend/app/services/backup_service.py) |
+
+The desktop npm audit reported 13 affected packages, including 4 high and 2 critical results across runtime, test, and packaging dependencies. The locked Electron runtime is `35.7.5` and was flagged as high severity. Zod was also flagged as high severity. Vitest and tinypool accounted for the critical entries. The frontend production-dependency audit returned zero findings.
+
+Automatic backup runs as a catch-up check on launch. A desktop session left open across days has no periodic backup scheduler in this version.
+
+## Installer and Git evidence
+
+- Existing installer `SmartRetail-Setup-0.2.1.exe` is 118,278,114 bytes. Its SHA-256 matches its sidecar and the original report: `04a14d55ac0a8d15bef9662293867d90138c2583316f6a2e47041ac029f81ac3`. Authenticode reported `NotSigned`. The unpacked resource tree passed a filename check for private configuration, databases, logs, backups, and test files.
+- The installer belongs to the earlier Day 5 source. A fresh PyInstaller and NSIS build and packaged GUI run of the corrected source remain pending.
+- The Git index and reachable history passed the sensitive-path and credential-pattern audit. Matched values were public demo/test fixtures or placeholders. The review used temporary test ledgers and left business databases untouched.
+- GitHub `origin/main` and the remote `feature/day5-offline-sqlite` both pointed to `658c0ead05f882a80ab7120191687926e1302715` at review. The local `feature/day5-offline-desktop` branch had no matching branch on the configured remote.
+
+## Manual evidence and Day 7
+
+The user confirmed installation, Demo Mode login, environment switching, product creation, barcode generation, and purchase management in Windows installer `0.2.1`.
+
+Day 7 acceptance is pending for clean install and upgrade with offline restart persistence, real-store onboarding and recovery-code handling, complete POS checkout and returns, backup and interrupted-restore recovery, thermal and A4 printing and labels, and physical USB scanner operation. Use disposable test ledgers for restore and failure-path verification. Day 6 remains pending the Day 5 merge decision.
