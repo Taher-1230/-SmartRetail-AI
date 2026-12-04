@@ -8,11 +8,15 @@ import sqlite3
 import uuid
 
 from app.database import Base
+from app.services.sqlite_schema_022 import SCHEMA_022
 
-EXPECTED_HEAD_REVISION = "0005_day5_sqlite_and_offline_ops"
+LEGACY_022_REVISION = "0005_day5_sqlite_and_offline_ops"
+EXPECTED_HEAD_REVISION = "0006_day6_finance"
 BUSINESS_TABLES = (
     "users", "products", "suppliers", "sales", "sale_items", "purchases",
     "purchase_items", "sales_returns", "return_items", "stock_movements",
+    "customers", "journal_entries", "journal_postings", "payments",
+    "payment_allocations", "legacy_reconciliations",
 )
 
 
@@ -23,6 +27,7 @@ class LedgerInfo:
     initialized: bool
     has_admin: bool
     counts: dict[str, int]
+    schema_version: str
 
 
 class IncompatibleLedger(ValueError):
@@ -42,8 +47,44 @@ def open_sqlite_file(
         yield connection
 
 
+def _ledger_contract(connection: sqlite3.Connection) -> tuple[str, dict[str, set[str]]]:
+    tables = {
+        name for _, name, kind, *_ in connection.execute("PRAGMA table_list")
+        if kind == "table"
+    }
+    if "alembic_version" not in tables:
+        raise IncompatibleLedger("The ledger has no SmartRetail schema version.")
+    versions = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+    if versions == [(LEGACY_022_REVISION,)]:
+        version = LEGACY_022_REVISION
+        required = {name: set(columns) for name, columns in SCHEMA_022.items()}
+        objects = connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type IN ('trigger', 'view') LIMIT 1"
+        ).fetchone()
+        if objects:
+            raise IncompatibleLedger("The 0.2.2 ledger contains unexpected triggers or views.")
+    elif versions == [(EXPECTED_HEAD_REVISION,)]:
+        version = EXPECTED_HEAD_REVISION
+        required = {name: set(table.columns.keys()) for name, table in Base.metadata.tables.items()}
+        required["alembic_version"] = {"version_num"}
+    else:
+        raise IncompatibleLedger("This SmartRetail schema revision is unsupported.")
+    if not required.keys() <= tables:
+        raise IncompatibleLedger("Required SmartRetail tables are missing.")
+    for name, expected_columns in required.items():
+        columns = {column[1] for column in connection.execute(f'PRAGMA table_info("{name}")')}
+        if not expected_columns <= columns:
+            raise IncompatibleLedger(f"Required columns are missing from {name}.")
+    return version, required
+
+
 def collect_record_counts(connection: sqlite3.Connection) -> dict[str, int]:
-    tables = (*BUSINESS_TABLES, "categories", "document_counters", "store_settings")
+    _, contract = _ledger_contract(connection)
+    return _record_counts(connection, contract)
+
+
+def _record_counts(connection: sqlite3.Connection, contract: dict[str, set[str]]) -> dict[str, int]:
+    tables = sorted(contract.keys() - {"alembic_version"})
     return {table: connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] for table in tables}
 
 
@@ -54,18 +95,7 @@ def inspect_ledger(path: Path, *, immutable: bool, check_integrity: bool = True)
                 raise IncompatibleLedger("SQLite integrity check failed.")
             if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise IncompatibleLedger("SQLite foreign-key check failed.")
-        tables = {
-            name for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
-        }
-        required = {"alembic_version", *Base.metadata.tables.keys()}
-        if not required.issubset(tables):
-            raise IncompatibleLedger("Required SmartRetail tables are missing.")
-        if connection.execute("SELECT version_num FROM alembic_version").fetchall() != [(EXPECTED_HEAD_REVISION,)]:
-            raise IncompatibleLedger(f"Backup requires SmartRetail schema {EXPECTED_HEAD_REVISION}.")
-        for table in Base.metadata.sorted_tables:
-            columns = {column[1] for column in connection.execute(f'PRAGMA table_info("{table.name}")')}
-            if not set(table.columns.keys()).issubset(columns):
-                raise IncompatibleLedger(f"Required columns are missing from {table.name}.")
+        version, contract = _ledger_contract(connection)
         stores = connection.execute(
             "SELECT setup_mode, db_instance_id, setup_completed FROM store_settings WHERE singleton_key = 1"
         ).fetchall()
@@ -79,7 +109,8 @@ def inspect_ledger(path: Path, *, immutable: bool, check_integrity: bool = True)
         has_admin = connection.execute(
             "SELECT 1 FROM users WHERE role = 'admin' AND is_active = 1 LIMIT 1"
         ).fetchone() is not None
-        return LedgerInfo(instance_id, mode.lower(), bool(initialized), has_admin, collect_record_counts(connection))
+        counts = _record_counts(connection, contract)
+        return LedgerInfo(instance_id, mode.lower(), bool(initialized), has_admin, counts, version)
 
 
 def sqlite_sidecars(path: Path) -> tuple[Path, ...]:

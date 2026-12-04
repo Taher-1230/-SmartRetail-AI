@@ -263,10 +263,12 @@ def seed_isolated_demo_database(
 
     db.commit()
     if paths is not None:
+        from app.services.sqlite_ledger import EXPECTED_HEAD_REVISION
+
         write_db_state(
             paths,
             initialized=True,
-            schema_version="0005_day5_sqlite_and_offline_ops",
+            schema_version=EXPECTED_HEAD_REVISION,
             db_instance_id=str(store.db_instance_id),
             mode="demo",
         )

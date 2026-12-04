@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle2, ClipboardList, Download, Loader2, Plus, Trash2 } from 'lucide-react'
+import { ReconciliationDialog } from '@/components/business/ReconciliationDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Badge } from '@/components/ui/badge'
@@ -55,6 +56,7 @@ export function PurchasesPage() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [loading, setLoading] = useState(isAdmin)
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  const [reconciling, setReconciling] = useState<Purchase | null>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [supplierId, setSupplierId] = useState('')
@@ -271,7 +273,7 @@ export function PurchasesPage() {
                         Confirm Receipt
                       </Button>
                     ) : (
-                      <span className="text-[11px] text-slate-400">Stock Applied</span>
+                      <Button size="sm" variant="outline" onClick={() => setReconciling(po)}>Verify payment status</Button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -281,6 +283,7 @@ export function PurchasesPage() {
         )}
       </Card>
 
+      {reconciling && <ReconciliationDialog target={{ purchaseId: reconciling.id }} label={reconciling.purchaseRef} onClose={() => setReconciling(null)} />}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>

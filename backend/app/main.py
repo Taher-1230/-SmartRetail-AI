@@ -25,6 +25,7 @@ from app.routers import (
     backups,
     categories,
     dashboard,
+    finance,
     import_export,
     insights,
     inventory,
@@ -228,6 +229,7 @@ app.include_router(products.router)
 app.include_router(inventory.router)
 app.include_router(sales.router)
 app.include_router(suppliers.router)
+app.include_router(finance.router)
 app.include_router(purchases.router)
 app.include_router(returns.router)
 app.include_router(import_export.router)

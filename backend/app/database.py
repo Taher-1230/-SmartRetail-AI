@@ -191,6 +191,8 @@ def _configure_sqlite_engine(engine: Engine, *, is_memory: bool) -> None:
         cur = dbapi_conn.cursor()
         try:
             cur.execute("PRAGMA foreign_keys = ON")
+            cur.execute("PRAGMA trusted_schema = OFF")
+            cur.execute("PRAGMA recursive_triggers = ON")
             cur.execute("PRAGMA busy_timeout = 5000")
             cur.execute("PRAGMA temp_store = MEMORY")
             if not is_memory:

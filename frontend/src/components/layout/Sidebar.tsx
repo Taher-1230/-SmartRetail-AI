@@ -12,21 +12,23 @@ import {
   Settings,
   ShoppingBag,
   Store,
+  UsersRound,
   X,
 } from 'lucide-react'
 import { useApp } from '@/hooks/useApp'
 import { cn } from '@/utils/cn'
 
 const NAV_ITEMS = [
-  { label: 'Overview', to: '/', icon: BarChart3, adminOnly: false },
-  { label: 'Point of Sale', to: '/pos', icon: ShoppingBag, adminOnly: false },
-  { label: 'Products', to: '/products', icon: Package, adminOnly: false },
-  { label: 'Inventory', to: '/inventory', icon: Boxes, adminOnly: false },
-  { label: 'Suppliers', to: '/suppliers', icon: Building2, adminOnly: false },
-  { label: 'Purchases', to: '/purchases', icon: ClipboardList, adminOnly: true },
-  { label: 'Transactions', to: '/transactions', icon: Receipt, adminOnly: false },
-  { label: 'Business Insights', to: '/business-insights', icon: LineChart, adminOnly: false },
-  { label: 'Settings', to: '/settings', icon: Settings, adminOnly: false },
+  { group: 'Analytics', label: 'Overview', to: '/', icon: BarChart3, adminOnly: false },
+  { group: 'Sales', label: 'POS Billing', to: '/pos', icon: ShoppingBag, adminOnly: false },
+  { group: 'Inventory', label: 'Products', to: '/products', icon: Package, adminOnly: false },
+  { group: 'Inventory', label: 'Inventory', to: '/inventory', icon: Boxes, adminOnly: false },
+  { group: 'Inventory', label: 'Suppliers', to: '/suppliers', icon: Building2, adminOnly: false },
+  { group: 'Inventory', label: 'Purchases', to: '/purchases', icon: ClipboardList, adminOnly: true },
+  { group: 'Sales', label: 'Transactions', to: '/transactions', icon: Receipt, adminOnly: false },
+  { group: 'Analytics', label: 'Business Insights', to: '/business-insights', icon: LineChart, adminOnly: false },
+  { group: 'Business', label: 'Customers', to: '/customers', icon: UsersRound, adminOnly: false },
+  { group: 'System', label: 'Settings', to: '/settings', icon: Settings, adminOnly: false },
 ] as const
 
 interface SidebarProps {
@@ -44,7 +46,7 @@ export function Sidebar({
 }: SidebarProps) {
   const { user } = useApp()
   const isAdmin = user?.role === 'admin'
-  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin)
+  const groups = ['Sales', 'Inventory', 'Business', 'Analytics', 'System'] as const
 
   return (
     <>
@@ -105,8 +107,11 @@ export function Sidebar({
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 space-y-1 px-3 py-4">
-          {visibleItems.map((item) => {
+        <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-4">
+          {groups.map((group) => (
+            <div key={group} role="group" aria-label={group} className="space-y-1">
+              {!collapsed && <p className="px-3 text-xs font-semibold text-slate-400">{group}</p>}
+              {NAV_ITEMS.filter((item) => item.group === group && (!item.adminOnly || isAdmin)).map((item) => {
             const Icon = item.icon
             return (
               <NavLink
@@ -129,7 +134,9 @@ export function Sidebar({
                 {!collapsed && <span className="truncate">{item.label}</span>}
               </NavLink>
             )
-          })}
+              })}
+            </div>
+          ))}
         </nav>
 
         {/* Quiet Environment Status */}
@@ -142,7 +149,7 @@ export function Sidebar({
             title="Connected to SmartRetail FastAPI backend"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-[#059669]" aria-hidden="true" />
-            {!collapsed && <span className="truncate">API Connected · PostgreSQL</span>}
+            {!collapsed && <span className="truncate">SmartRetail API</span>}
           </div>
         </div>
       </aside>

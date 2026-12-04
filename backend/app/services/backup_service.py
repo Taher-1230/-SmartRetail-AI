@@ -31,7 +31,6 @@ from app.schemas.setup_backup import (
     RecoverableBackupSummary,
 )
 from app.services.sqlite_ledger import (
-    EXPECTED_HEAD_REVISION,
     IncompatibleLedger,
     collect_record_counts,
     inspect_ledger,
@@ -314,6 +313,8 @@ def stage_backup(backup_file: Path, staging_dir: Path, expected_environment: str
                 if metadata.get("environment") != expected_environment:
                     raise IncompatibleLedger("Environment mismatch between workspace and backup metadata.")
             ledger = inspect_ledger(staged, immutable=True)
+            if metadata.get("schemaVersion") and metadata["schemaVersion"] != ledger.schema_version:
+                raise IncompatibleLedger("Backup schema version differs from its metadata.")
             if ledger.environment != expected_environment:
                 raise IncompatibleLedger(f"Backup belongs to the {ledger.environment} environment.")
             if not ledger.initialized or not ledger.has_admin:
@@ -338,7 +339,7 @@ def verify_backup_candidate(
         with stage_backup(backup_file, staging_dir, expected_environment) as (_, digest, ledger):
             return BackupVerifyResponse(
                 valid=True, sha256=digest, environment=ledger.environment,
-                schema_version=EXPECTED_HEAD_REVISION, db_instance_id=ledger.instance_id,
+                schema_version=ledger.schema_version, db_instance_id=ledger.instance_id,
                 same_database_instance=bool(
                     expected_db_instance_id
                     and expected_db_instance_id.replace("-", "").lower() == ledger.instance_id.replace("-", "")

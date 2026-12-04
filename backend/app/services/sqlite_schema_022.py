@@ -1,0 +1,18 @@
+"""The frozen table and column contract of a SmartRetail 0.2.2 snapshot."""
+
+SCHEMA_022 = {
+    'alembic_version': ('version_num',),
+    'categories': ('id', 'name', 'description', 'created_at'),
+    'document_counters': ('counter_key', 'last_value', 'updated_at'),
+    'products': ('id', 'name', 'sku', 'barcode', 'barcode_source', 'category_id', 'brand', 'colour', 'size', 'hsn_code', 'tax_rate', 'tax_mode_override', 'image_url', 'purchase_price', 'purchase_price_exact', 'selling_price', 'stock_quantity', 'reorder_threshold', 'is_active', 'is_demo', 'created_at', 'updated_at'),
+    'purchase_items': ('id', 'purchase_id', 'product_id', 'quantity_received', 'unit_purchase_cost', 'tax_rate', 'tax_amount', 'line_total'),
+    'purchases': ('id', 'purchase_ref', 'supplier_id', 'supplier_invoice_number', 'purchase_date', 'status', 'subtotal', 'tax_amount', 'total_amount', 'notes', 'created_by_id', 'confirmed_by_id', 'confirmed_at', 'created_at', 'updated_at'),
+    'return_items': ('id', 'return_id', 'sale_item_id', 'product_id', 'quantity', 'condition', 'net_refund_amount', 'tax_refund_amount', 'line_refund_total', 'cost_reversal_total'),
+    'sale_items': ('id', 'sale_id', 'product_id', 'product_name_snapshot', 'sku_snapshot', 'barcode_snapshot', 'category_name_snapshot', 'hsn_code_snapshot', 'quantity', 'unit_purchase_cost', 'unit_selling_price', 'discount_amount', 'extra_discount_allocated', 'tax_rate_snapshot', 'tax_mode_snapshot', 'taxable_value', 'tax_amount', 'cgst_amount', 'sgst_amount', 'igst_amount', 'line_total'),
+    'sales': ('id', 'invoice_number', 'idempotency_key', 'cashier_id', 'customer_name', 'customer_phone', 'payment_method', 'bill_type', 'discount_mode', 'extra_discount_input', 'subtotal', 'discount_total', 'taxable_amount', 'tax_amount', 'cgst_amount', 'sgst_amount', 'igst_amount', 'tax_supply_type', 'tax_pricing_mode_snapshot', 'total_amount', 'gross_profit', 'cash_received', 'change_returned', 'store_name_snapshot', 'store_owner_snapshot', 'store_address_snapshot', 'store_city_snapshot', 'store_phone_snapshot', 'store_email_snapshot', 'store_gstin_snapshot', 'store_gst_registered_snapshot', 'invoice_footer_snapshot', 'return_policy_snapshot', 'store_logo_snapshot', 'currency_symbol_snapshot', 'is_demo', 'created_at'),
+    'sales_returns': ('id', 'return_number', 'sale_id', 'processed_by_id', 'idempotency_key', 'refund_method', 'reason', 'subtotal_refund', 'tax_refund', 'total_refund', 'profit_reversal', 'created_at'),
+    'stock_movements': ('id', 'product_id', 'actor_id', 'sale_id', 'purchase_id', 'return_id', 'movement_type', 'previous_quantity', 'quantity_change', 'new_quantity', 'unit_cost_snapshot', 'reason', 'is_demo', 'created_at'),
+    'store_settings': ('id', 'singleton_key', 'setup_completed', 'setup_mode', 'db_instance_id', 'store_name', 'owner_name', 'logo_data_url', 'address', 'city_state_pin', 'state_name', 'phone', 'email', 'is_gst_registered', 'gstin', 'store_state_code', 'invoice_prefix', 'currency_code', 'currency_symbol', 'tax_pricing_mode', 'default_tax_rate', 'default_printer_format', 'default_barcode_size', 'default_reorder_threshold', 'invoice_footer', 'return_policy', 'auto_backup_enabled', 'backup_retention_count', 'custom_backup_dir', 'last_backup_at', 'updated_by_id', 'updated_at'),
+    'suppliers': ('id', 'name', 'contact_person', 'phone', 'email', 'address', 'gstin', 'is_active', 'created_at', 'updated_at'),
+    'users': ('id', 'name', 'email', 'password_hash', 'role', 'is_active', 'is_demo', 'token_version', 'recovery_code_hash', 'recovery_code_generated_at', 'created_at', 'updated_at'),
+}

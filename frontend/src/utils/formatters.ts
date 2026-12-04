@@ -13,6 +13,11 @@ const inrPreciseFormatter = new Intl.NumberFormat('en-IN', {
 })
 
 const indianNumberFormatter = new Intl.NumberFormat('en-IN')
+const businessTimeZone = 'Asia/Kolkata'
+
+export function businessToday(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: businessTimeZone, dateStyle: 'short' }).format(new Date())
+}
 
 /**
  * Formats an amount in Indian Rupees (e.g., ₹1,24,500).
@@ -52,6 +57,7 @@ export function formatIndianDate(isoString: string): string {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
+    timeZone: businessTimeZone,
   }).format(date)
 }
 
@@ -68,6 +74,7 @@ export function formatIndianDateTime(isoString: string): string {
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
+    timeZone: businessTimeZone,
   }).format(date)
 }
 

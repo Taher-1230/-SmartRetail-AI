@@ -381,7 +381,7 @@ export function ProductsPage() {
                           />
                         )}
                         <div className="min-w-0">
-                          <p className="truncate font-medium text-slate-900">{product.name}</p>
+                          <p className="min-w-32 whitespace-normal break-words font-medium text-slate-900">{product.name}</p>
                           <p className="text-xs text-slate-500">{product.brand}</p>
                         </div>
                       </div>

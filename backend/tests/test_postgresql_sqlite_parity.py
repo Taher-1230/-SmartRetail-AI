@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.database import create_app_engine, get_db
 from app.main import app
 from app.models import User
+from app.utils.business_time import business_date
 from app.services import dashboard_service, inventory_service
 from app.services.sqlite_bootstrap import _run_alembic_upgrade_sqlite
 from app.utils.security import hash_password
@@ -68,6 +69,16 @@ def _scenario(session: Session, schema: str | None = None) -> tuple[Decimal, Dec
                 "saleId": sale["id"], "refundMethod": "Cash", "reason": "Parity scenario",
                 "items": [{"saleItemId": sale["items"][0]["id"], "quantity": 1, "condition": "RESELLABLE"}],
             })
+            customer = post("/api/customers", {"name": "Parity Customer", "phone": "9999900070"})
+            opening = client.post("/api/finance/reconciliation", headers={"Idempotency-Key": "parity-opening"}, json={
+                "customerId": customer["id"], "sourceReference": "Parity fixture",
+                "reason": "Verified isolated test balance", "status": "OPENING",
+                "effectiveDate": str(business_date()), "outstanding": "1000.25",
+            })
+            assert opening.status_code == 201, opening.json()
+            amount, = session.execute(text("SELECT amount FROM journal_postings")).one()
+            kind = session.get_bind().dialect.name
+            assert amount == (100025 if kind == "sqlite" else Decimal("1000.25"))
             summary = dashboard_service.get_dashboard_summary(session, range_key="30d")
             stock = inventory_service.get_inventory_overview(session, include_cost=True).summary
             assert summary.gross_profit is not None and stock.cost_value is not None

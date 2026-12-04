@@ -7,6 +7,7 @@ import { AppProvider } from '@/context/AppContext'
 import { useApp } from '@/hooks/useApp'
 import { AppLayout } from '@/layouts/AppLayout'
 import { BusinessInsightsPage } from '@/pages/BusinessInsightsPage'
+import { CustomersPage } from '@/pages/CustomersPage'
 import { InventoryPage } from '@/pages/InventoryPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { OverviewPage } from '@/pages/OverviewPage'
@@ -57,6 +58,7 @@ export function App() {
                 <Route path="/products" element={<ProductsPage />} />
                 <Route path="/inventory" element={<InventoryPage />} />
                 <Route path="/suppliers" element={<SuppliersPage />} />
+                <Route path="/customers" element={<CustomersPage />} />
                 <Route path="/purchases" element={<PurchasesPage />} />
                 <Route path="/transactions" element={<TransactionsPage />} />
                 <Route path="/business-insights" element={<BusinessInsightsPage />} />

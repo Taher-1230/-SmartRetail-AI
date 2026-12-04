@@ -66,6 +66,7 @@ def run_migrations_online() -> None:
         @event.listens_for(connectable, "connect")
         def _sqlite_connect(dbapi_conn, _conn_record) -> None:  # type: ignore[no-untyped-def]
             cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA trusted_schema = OFF")
             cur.execute("PRAGMA foreign_keys = ON")
             cur.execute("PRAGMA busy_timeout = 5000")
             cur.close()

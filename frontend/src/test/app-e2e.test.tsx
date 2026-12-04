@@ -12,6 +12,7 @@ function jsonResponse(body: unknown, status = 200) {
 
 function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
   let loggedIn = false
+  const customerRecords: Record<string, unknown>[] = []
   const role = options?.role ?? 'admin'
   const user = {
     id: 'usr-1',
@@ -189,6 +190,13 @@ function createBackendFetchMock(options?: { role?: 'admin' | 'employee' }) {
     }
     if (path === '/api/categories' && method === 'GET') return jsonResponse(categories)
     if (path === '/api/users' && method === 'GET') return jsonResponse([user])
+    if (path === '/api/customers' && method === 'GET') return jsonResponse(customerRecords)
+    if (path === '/api/customers' && method === 'POST') {
+      const profile = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      const saved = { ...profile, id: 'customer-fixture', reference: 'CUS-20261204-0001', creditPolicy: 'DISABLED', creditLimit: null, isActive: true }
+      customerRecords.push(saved)
+      return jsonResponse(saved, 201)
+    }
 
     if (path === '/api/inventory' && method === 'GET') {
       const totalUnits = products.reduce((s, p) => s + p.stockQuantity, 0)
@@ -501,6 +509,23 @@ describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () 
     delete window.smartretailDesktop
   })
 
+  it('creates and displays a customer under the Business navigation group', async () => {
+    globalThis.fetch = createBackendFetchMock({ role: 'admin' })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(await screen.findByLabelText(/email address/i), 'admin@smartretail.example')
+    await user.type(screen.getByLabelText(/password/i), 'ValidPass123!')
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }))
+    const business = await screen.findByRole('group', { name: 'Business' })
+    await user.click(within(business).getByRole('link', { name: 'Customers' }))
+    await user.click(await screen.findByRole('button', { name: 'New customer' }))
+    const form = within(await screen.findByRole('dialog', { name: 'New customer' }))
+    await user.type(form.getByLabelText('Name'), 'Test Customer')
+    await user.type(form.getByLabelText('Mobile number'), '9999900001')
+    await user.click(form.getByRole('button', { name: 'Save customer' }))
+    expect(await screen.findByRole('row', { name: /Test Customer/ })).toHaveTextContent('Credit disabled')
+  })
+
   it('authenticates via /api/auth/login, loads dashboard/catalog/POS/inventory, executes checkout, and signs out', async () => {
     globalThis.fetch = createBackendFetchMock({ role: 'admin' })
     const user = userEvent.setup()
@@ -527,7 +552,7 @@ describe('SmartRetail AI — Integrated Frontend E2E (Mocked FastAPI HTTP)', () 
     expect(await screen.findByText('INV-20261201-0001')).toBeInTheDocument()
 
     // Navigate to POS, scan barcode, checkout, verify receipt & stock deduction
-    await user.click(screen.getByRole('link', { name: /^point of sale$/i }))
+    await user.click(screen.getByRole('link', { name: /^pos billing$/i }))
     const barcodeInput = await screen.findByLabelText(/barcode or sku lookup/i)
     await user.type(barcodeInput, '8901425001012')
     await user.click(screen.getByRole('button', { name: /add by barcode/i }))

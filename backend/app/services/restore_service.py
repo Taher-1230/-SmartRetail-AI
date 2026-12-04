@@ -82,7 +82,7 @@ def _finish_restore(paths: AppDataPaths, progress: RestoreProgress, *, installed
         if read_ledger_epoch(paths) != progress.epoch:
             write_durable_json(paths.config / "session-epoch.json", progress.epoch)
     write_db_state(
-        paths, initialized=ledger.initialized, schema_version=EXPECTED_HEAD_REVISION,
+        paths, initialized=ledger.initialized, schema_version=ledger.schema_version,
         db_instance_id=ledger.instance_id, mode=progress.environment,
     )
     _retire_marker(paths)
@@ -189,7 +189,7 @@ def _authorize_target(
             recorded_instance = str(uuid.UUID(str(recorded_instance)))
         except ValueError as exc:
             raise ApiError(409, "The prior ledger identity is invalid.", "LEDGER_IDENTITY_CONFLICT") from exc
-    has_business_rows = current and any(current.counts[table] for table in BUSINESS_TABLES)
+    has_business_rows = current and any(current.counts.get(table, 0) for table in BUSINESS_TABLES)
     initialized = bool(prior_setup or has_business_rows or (current and current.initialized))
     if current and current.environment != environment:
         raise ApiError(409, "The target ledger belongs to another environment.", "LEDGER_IDENTITY_CONFLICT")
@@ -221,6 +221,27 @@ def _checkpoint_ledger(database: Path) -> None:
     except sqlite3.Error as exc:
         raise ApiError(409, "Close all SQLite connections before restoring.", "LEDGER_IN_USE") from exc
     _require_no_sidecars(database)
+
+
+def _upgrade_detached_candidate(candidate: Path, original: LedgerInfo) -> str:
+    from app.services.sqlite_bootstrap import _run_alembic_upgrade_sqlite
+
+    try:
+        _run_alembic_upgrade_sqlite(candidate, EXPECTED_HEAD_REVISION)
+        _checkpoint_ledger(candidate)
+        migrated = inspect_ledger(candidate, immutable=True)
+        if (
+            migrated.schema_version != EXPECTED_HEAD_REVISION
+            or migrated.instance_id != original.instance_id
+            or migrated.environment != original.environment
+            or migrated.initialized != original.initialized
+            or migrated.has_admin != original.has_admin
+            or any(migrated.counts.get(table) != count for table, count in original.counts.items())
+        ):
+            raise IncompatibleLedger("Staged migration changed the identity or record counts of the backup.")
+        return compute_file_sha256(candidate)
+    except Exception as exc:
+        raise ApiError(400, "The backup could not be migrated safely.", "BACKUP_MIGRATION_FAILED") from exc
 
 
 def _save_original(paths: AppDataPaths, current: LedgerInfo | None, environment: str) -> tuple[Path | None, str | None]:
@@ -274,6 +295,9 @@ def execute_staged_atomic_restore(
                     paths, environment, current, restored,
                     actor=actor, recovery=recovery, confirm_migration=confirm_migration,
                 )
+                replacement_digest = digest
+                if restored.schema_version != EXPECTED_HEAD_REVISION:
+                    replacement_digest = _upgrade_detached_candidate(staged, restored)
                 _require_no_sidecars(candidate)
                 candidate.unlink(missing_ok=True)
                 _copy_durably(staged, candidate)
@@ -283,7 +307,7 @@ def execute_staged_atomic_restore(
                     require_current_restore_admin(paths, actor, environment)
                 _require_no_sidecars(paths.db_file)
                 progress = RestoreProgress(
-                    environment=environment, replacement_sha256=digest,
+                    environment=environment, replacement_sha256=replacement_digest,
                     original_sha256=compute_file_sha256(paths.db_file) if paths.db_file.exists() else None,
                     original_valid=current is not None, replacement_id=uuid.UUID(restored.instance_id),
                     epoch=secrets.token_hex(32), safety_filename=safety.name if safety_digest and safety else None,
@@ -299,7 +323,7 @@ def execute_staged_atomic_restore(
                     raise
             return BackupRestoreResponse(
                 restored=True, safety_backup_path=str(safety or ""), restored_from=str(backup_file),
-                schema_version=EXPECTED_HEAD_REVISION, record_counts=confirmed.counts,
+                schema_version=confirmed.schema_version, record_counts=confirmed.counts,
                 message="Database restored and verified. Sign in with an account from the restored ledger.",
                 requires_relogin=True,
             )

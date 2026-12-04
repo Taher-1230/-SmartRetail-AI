@@ -1,5 +1,9 @@
 from app.models.category import Category
 from app.models.document_counter import DocumentCounter
+from app.models.finance import (
+    Customer, FinancialRequest, FinancialSettings, JournalEntry, JournalPosting,
+    LegacyReconciliation, Payment, PaymentAllocation,
+)
 from app.models.product import Product
 from app.models.purchase import Purchase, PurchaseItem
 from app.models.sale import Sale, SaleItem
@@ -11,6 +15,14 @@ from app.models.user import User
 
 __all__ = [
     "User",
+    "Customer",
+    "FinancialSettings",
+    "FinancialRequest",
+    "JournalEntry",
+    "JournalPosting",
+    "LegacyReconciliation",
+    "Payment",
+    "PaymentAllocation",
     "Category",
     "Product",
     "Sale",

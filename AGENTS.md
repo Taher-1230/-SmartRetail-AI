@@ -1,6 +1,6 @@
 # SmartRetail engineering guide
 
-SmartRetail is Janta Creation's offline-first retail application. Day 5 adds Windows offline operation. The Day 6 features belong to a separate change after the Day 5 merge decision. Machine learning and cloud synchronization are deferred.
+SmartRetail is Janta Creation's offline-first retail application. Day 5 is the Windows offline v0.2.2 baseline. Day 6 operational finance work belongs on the approved feature branch until the implementation report is reviewed. Machine learning and cloud synchronization are deferred.
 
 ## Repository map
 
@@ -79,6 +79,7 @@ The script writes to `frontend/dist/`, `backend/dist/smartretail-backend/`, `des
 - Reuse the router, schema, model, and service structure. Enforce validation and permissions in the backend. Keep API JSON aliases and error codes compatible with existing callers.
 - Keep React screens and shared components typed. Route HTTP and native operations through the existing API client and desktop bridge. Keep session cookies HTTP-only and browser storage limited to non-sensitive preferences.
 - Use Argon2 for passwords and recovery-code hashes. Preserve role and token-version revalidation, cookie-based CSRF checks, and employee cost and profit masking. Protect desktop secrets with DPAPI and keep the launch token in Main and FastAPI. Preserve loopback binding, HMAC health verification, strict renderer security settings, the IPC allowlist, and renderer origin validation. Privileged native operations also require the appropriate signed-in role when the store is ready.
+- Acquire the financial settings row lock before document and stock locks for new financial operations. Commit the business record, journal postings, allocations, and idempotency result together. Post corrections as linked reversals and preserve reconciliation evidence.
 - Preserve checkout and return idempotency keys. Use `run_in_write_transaction` for atomic changes to the ledger, inventory, costs, and document counters. Preserve stable lock ordering and `SELECT … FOR UPDATE` on PostgreSQL, and `BEGIN IMMEDIATE` with bounded lock retries on SQLite. Keep irreversible side effects outside retriable transaction callbacks.
 
 ## Money and database safety
@@ -99,6 +100,6 @@ The script writes to `frontend/dist/`, `backend/dist/smartretail-backend/`, `des
 
 The desktop backend owns `data/ledger.lock` before initializing or opening a managed ledger. HTTP restores must close their tracked authorization session before claiming the maintenance gate. Native restores use a graceful backend exit and a single-use backend permit bound to the launch, environment, selected file, and checksum. The offline recovery route requires administrator credentials from a verified backup. A valid current store can only receive its own ledger.
 
-Keep the restore progress file, candidate, and safety snapshot consistent across crashes. Use SQLite to checkpoint WAL and leave uncertain sidecars in place. Compare durable digests before reconciling any interrupted swap. Rotate the persisted session epoch before replacing the database. The [restore state machine](docs/BACKUP_RESTORE_GUIDE.md) documents the ordering.
+Migrate supported v0.2.2 backups on detached copies. The original backup checksum binds restore authorization and the detached copy's post-migration checksum binds the replacement. Keep the restore progress file, candidate, and safety snapshot consistent across crashes. Use SQLite to checkpoint WAL and leave uncertain sidecars in place. Compare durable digests before reconciling any interrupted swap. Rotate the persisted session epoch before replacing the database. The [restore state machine](docs/BACKUP_RESTORE_GUIDE.md) documents the ordering.
 
 For live PostgreSQL parity, use `backend/tests/test_postgresql_sqlite_parity.py` with `SMARTRETAIL_PARITY_PG_URL` set to a dedicated loopback database created solely for the test. The database name must match `smartretail_parity_<12 hex digits>` and the role must be `smartretail_test`. The suite checks a generated schema and compares exact Decimal totals. Use the [Day 5 report](docs/DAY5_TEST_REPORT.md) for packaged verification.

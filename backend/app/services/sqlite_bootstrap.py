@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import sys
+import tempfile
 import uuid
 
 from alembic import command
@@ -27,7 +28,9 @@ from app.database import (
     verify_sqlite_runtime_version,
 )
 from app.models import StoreSetting, User
-from app.services.sqlite_ledger import EXPECTED_HEAD_REVISION
+from app.services.backup_service import compute_file_sha256
+from app.services.sqlite_ledger import EXPECTED_HEAD_REVISION, LEGACY_022_REVISION, inspect_ledger, sqlite_sidecars
+from app.utils.ledger_files import replace_durably
 from app.utils.errors import ApiError
 from app.utils.app_paths import (
     AppDataPaths,
@@ -122,6 +125,46 @@ def _create_online_snapshot(src_db: Path, dst_db: Path) -> str:
                 break
             hasher.update(chunk)
     return hasher.hexdigest()
+
+
+def _upgrade_existing_ledger(paths: AppDataPaths, revision: str | None, environment: str) -> None:
+    from app.services.restore_service import _checkpoint_ledger, _upgrade_detached_candidate
+
+    if not check_disk_space_bytes(paths.data, required_bytes=paths.db_file.stat().st_size * 3)[0]:
+        raise RuntimeError("Insufficient space to stage a verified schema upgrade.")
+    reset_engine()
+    _checkpoint_ledger(paths.db_file)
+    original_sha = compute_file_sha256(paths.db_file)
+    now = datetime.now(timezone.utc)
+    tag = uuid.uuid4().hex
+    pre_bak = paths.backups / f"pre-migration-{now:%Y%m%d-%H%M%S}-{tag[:8]}.db"
+    snapshot_sha = _create_online_snapshot(paths.db_file, pre_bak)
+    original = inspect_ledger(pre_bak, immutable=True) if revision == LEGACY_022_REVISION else None
+    if original and original.environment != environment:
+        raise RuntimeError("Existing ledger belongs to a different environment.")
+    meta = {
+        "backupId": tag, "filename": pre_bak.name, "filePath": str(pre_bak),
+        "createdAt": now.isoformat(), "triggerType": "PRE_MIGRATION", "environment": environment,
+        "schemaVersion": revision, "sha256": snapshot_sha, "sizeBytes": pre_bak.stat().st_size,
+    }
+    if original:
+        meta.update(dbInstanceId=original.instance_id, recordCounts=original.counts)
+    pre_bak.with_suffix(".db.meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    with tempfile.TemporaryDirectory(dir=paths.data, prefix="upgrade-") as stage:
+        candidate = Path(stage) / "candidate.db"
+        shutil.copyfile(pre_bak, candidate)
+        if original:
+            _upgrade_detached_candidate(candidate, original)
+        else:
+            _run_alembic_upgrade_sqlite(candidate, EXPECTED_HEAD_REVISION)
+            _checkpoint_ledger(candidate)
+            migrated = inspect_ledger(candidate, immutable=True)
+            if migrated.environment != environment:
+                raise RuntimeError("Upgraded ledger belongs to a different environment.")
+        if sqlite_sidecars(paths.db_file) or compute_file_sha256(paths.db_file) != original_sha:
+            raise RuntimeError("Active ledger changed during the schema upgrade.")
+        replace_durably(candidate, paths.db_file)
 
 
 def initialize_desktop_sqlite_if_needed(paths: AppDataPaths | None = None) -> BootstrapStatus:
@@ -263,38 +306,10 @@ def initialize_desktop_sqlite_if_needed(paths: AppDataPaths | None = None) -> Bo
 
         current_rev = _read_sqlite_schema_version(paths.db_file)
         if current_rev != EXPECTED_HEAD_REVISION:
-            # Take verified pre-migration snapshot first so failed migrations preserve original DB!
-            ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-            pre_bak = paths.backups / f"pre-migration-{current_rev or 'unknown'}-{ts}.db"
-            sha = _create_online_snapshot(paths.db_file, pre_bak)
-            meta_file = pre_bak.with_suffix(".db.meta.json")
-            meta_file.write_text(
-                json.dumps(
-                    {
-                        "backupId": uuid.uuid4().hex,
-                        "filename": pre_bak.name,
-                        "filePath": str(pre_bak),
-                        "createdAt": datetime.now(timezone.utc).isoformat(),
-                        "triggerType": "PRE_MIGRATION",
-                        "environment": settings.active_env,
-                        "schemaVersion": current_rev,
-                        "sha256": sha,
-                        "sizeBytes": pre_bak.stat().st_size,
-                    },
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
             try:
-                _run_alembic_upgrade_sqlite(paths.db_file, "head")
-                post_ok, post_errs = check_sqlite_integrity(paths.db_file)
-                if not post_ok:
-                    raise RuntimeError("; ".join(post_errs))
-            except Exception as exc:
-                logger.error("Migration failed cleanly; restoring pre-migration snapshot: %s", exc)
-                shutil.copy2(pre_bak, paths.db_file)
-                for sidecar in (paths.db_file.with_suffix(".db-wal"), paths.db_file.with_suffix(".db-shm")):
-                    sidecar.unlink(missing_ok=True)
+                _upgrade_existing_ledger(paths, current_rev, settings.active_env)
+            except Exception:
+                logger.exception("Detached SQLite migration failed. The original ledger was preserved.")
                 return BootstrapStatus(
                     mode="desktop",
                     active_environment=settings.active_env,
@@ -305,7 +320,7 @@ def initialize_desktop_sqlite_if_needed(paths: AppDataPaths | None = None) -> Bo
                     schema_version=current_rev,
                     db_path=str(paths.db_file),
                     error_code="MIGRATION_FAILED_PRESERVED",
-                    message=f"Schema migration failed and original database was preserved ({pre_bak.name}): {exc}",
+                    message="Schema migration failed. The original ledger was preserved.",
                 )
 
     reset_engine()
@@ -326,7 +341,7 @@ def initialize_desktop_sqlite_if_needed(paths: AppDataPaths | None = None) -> Bo
         db_instance_id = str(store.db_instance_id) if store else None
 
         # Reconcile sentinel safely if DB shows setup completed (e.g., crash before writing db-state.json)
-        if db_setup_done and not sentinel_initialized:
+        if db_setup_done and (not sentinel_initialized or sentinel.get("schemaVersion") != schema_ver):
             write_db_state(
                 paths,
                 initialized=True,
