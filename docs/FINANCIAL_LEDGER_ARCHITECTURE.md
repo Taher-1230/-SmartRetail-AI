@@ -28,6 +28,12 @@ Operating and capital expenses debit separate accounts and credit the actual rec
 
 Register variance is the counted amount minus the sum of opening cash and net cash postings tied to the session. Each closing stores its expected and counted cash, the audit actors and notes. Corrections to closed sessions are new movements linked to the original session.
 
+## Quotations and orders
+
+Quotation lines persist their quoted product data, prices, tax, discounts and totals. Order states hold stock only while confirmed or ready. Reservation confirmation and invoice conversion take the same financial and product locks as POS. The database stores one final invoice reference per completed order.
+
+Advance payments debit the recorded tender and credit the advance liability. Cancellation reverses that liability by recording the actual refund. Final invoicing applies the advance with a distinct posting that debits the advance liability and credits the invoice receivable. The sale, application, stock deduction and status change share one transaction.
+
 ## Historical balances
 
 The v0.2.2 migration preserves invoices, stock, costs, store identity, and administrator accounts. It adds empty journal and payment tables and the default disabled credit policy. Historical purchases have an unknown settlement status until verified. A recorded opening balance uses the opening balance account to establish a verified receivable or payable without recording a tender. Reconciliation preserves the source reference, reason, effective date, administrator, and revision chain.

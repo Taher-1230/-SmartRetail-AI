@@ -77,6 +77,7 @@ class Sale(Base):
     payment_method: Mapped[str] = mapped_column(String(20), nullable=False)
     finance_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     payment_due_date: Mapped[date | None] = mapped_column(Date)
+    advance_applied: Mapped[Decimal | None] = mapped_column(ExactMoney())
     credit_override_reason: Mapped[str | None] = mapped_column(String(500))
     pricing_approval_reason: Mapped[str | None] = mapped_column(String(500))
     credit_approved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))

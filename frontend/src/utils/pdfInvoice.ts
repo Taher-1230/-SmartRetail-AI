@@ -107,6 +107,7 @@ export function buildInvoicePdf(
   }
   if (txn.customerAddressSnapshot) metaRows.push(['Address', txn.customerAddressSnapshot])
   if (txn.customerGstinSnapshot) metaRows.push(['GSTIN', txn.customerGstinSnapshot])
+  if (Number(txn.advanceApplied) > 0) metaRows.push(['Advance applied', formatPdfMoney(Number(txn.advanceApplied))])
   if (txn.settlement?.status !== 'HISTORICAL' && txn.settlement?.outstanding != null) {
     metaRows.push(['Outstanding', formatPdfMoney(Number(txn.settlement.outstanding))])
     if (txn.settlement.dueDate) metaRows.push(['Due date', txn.settlement.dueDate])

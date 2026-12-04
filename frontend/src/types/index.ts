@@ -84,6 +84,7 @@ export interface Product {
   purchasePrice: number
   sellingPrice: number
   stockQuantity: number
+  availableToSell?: number | null
   reorderThreshold: number
   isActive: boolean
   isDemo?: boolean
@@ -202,6 +203,7 @@ export interface Transaction {
   customerTypeSnapshot?: string | null
   settlement?: SaleSettlement | null
   initialPayments?: TenderInput[]
+  advanceApplied?: string | null
   paymentMethod: SalePaymentMethod
   billType: BillType
   discountMode?: DiscountMode

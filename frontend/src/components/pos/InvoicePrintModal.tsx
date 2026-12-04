@@ -347,6 +347,7 @@ export function InvoicePrintModal({
               <span>{tender.method === 'BankTransfer' ? 'Bank transfer' : tender.method}</span>
               <span>{formatINR(Number(tender.amount), true)}</span>
             </div>)}
+            {Number(transaction.advanceApplied) > 0 && <div className="flex justify-between"><span>Advance applied</span><span>{formatINR(Number(transaction.advanceApplied), true)}</span></div>}
             {transaction.settlement?.outstanding != null && (
               <div className="flex justify-between">
                 <span>Outstanding</span>

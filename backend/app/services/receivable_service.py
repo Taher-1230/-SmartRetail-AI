@@ -48,7 +48,7 @@ def allocated_amount(db: Session, *conditions) -> Decimal:
 def sale_settlement(db: Session, sale: Sale) -> SaleSettlement:
     if not sale.finance_recorded:
         return SaleSettlement(status="HISTORICAL")
-    received = allocated_amount(db, PaymentAllocation.sale_id == sale.id)
+    received = allocated_amount(db, PaymentAllocation.sale_id == sale.id) + (sale.advance_applied or ZERO)
     dialect = db.get_bind().dialect.name
     reduced = sum_money_to_decimal(dialect, db.scalar(
         select(raw_sum_money(SalesReturn.receivable_reduction, dialect)).where(SalesReturn.sale_id == sale.id)

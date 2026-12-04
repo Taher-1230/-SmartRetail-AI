@@ -6,7 +6,7 @@ import { Input, Label } from '@/components/ui/input'
 import { tenderNames } from '@/services/businessService'
 import { operationsService, type FinancialReport } from '@/services/operationsService'
 import { downloadBusinessCsv, downloadBusinessPdf } from '@/utils/businessExports'
-import { businessToday, formatINR, formatIndianNumber } from '@/utils/formatters'
+import { businessToday, formatINR, formatIndianDate, formatIndianNumber } from '@/utils/formatters'
 
 function startDate(days: number) {
   const date = new Date(businessToday() + 'T00:00:00Z')
@@ -88,6 +88,19 @@ export function FinancialReportsPage() {
           <h2 className="mb-2 font-semibold">Operating expenses by category</h2>
           <ul className="space-y-2 text-sm">{report.expenseCategories.map((row) => <li key={row.name}>{row.name} · {formatINR(Number(row.amount), true)}</li>)}</ul>
           {report.expenseCategories.length === 0 && <p className="text-sm text-slate-600">No operating expenses in this period.</p>}
+        </Card>
+        <Card className="p-4">
+          <h2 className="mb-2 font-semibold">Net sales by customer type</h2>
+          <ul className="space-y-2 text-sm">{report.salesSegments.map((row) => <li key={row.customerType}>
+            {row.customerType === 'WHOLESALE' ? 'Wholesale' : 'Retail'} · {formatINR(Number(row.revenue), true)}
+          </li>)}</ul>
+        </Card>
+        <Card className="p-4">
+          <h2 className="mb-2 font-semibold">Upcoming deliveries in the next 30 days</h2>
+          <ul className="space-y-2 text-sm">{report.upcomingDeliveries.map((row) => <li key={row.id}>
+            {formatIndianDate(row.deliveryDate)} · {row.reference} · {row.customer}
+          </li>)}</ul>
+          {report.upcomingDeliveries.length === 0 && <p className="text-sm text-slate-600">No confirmed deliveries in this period.</p>}
         </Card>
         <Card className="p-4">
           <h2 className="mb-2 font-semibold">Current receivables aging</h2>

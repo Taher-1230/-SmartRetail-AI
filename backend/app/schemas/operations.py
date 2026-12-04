@@ -105,6 +105,19 @@ class ExpenseCategoryTotal(ExpenseCategoryInput):
     amount: Decimal
 
 
+class SalesSegment(CamelModel):
+    customer_type: Literal["RETAIL", "WHOLESALE"]
+    revenue: Decimal
+
+
+class DeliveryReportRow(CamelModel):
+    id: UUID
+    reference: str
+    delivery_date: date
+    status: Literal["CONFIRMED", "READY"]
+    customer: str
+
+
 class FinancialReport(CamelModel):
     start: date
     end: date
@@ -131,3 +144,5 @@ class FinancialReport(CamelModel):
     expense_categories: list[ExpenseCategoryTotal]
     receivable_aging: dict[str, Decimal]
     payable_aging: dict[str, Decimal]
+    sales_segments: list[SalesSegment]
+    upcoming_deliveries: list[DeliveryReportRow]

@@ -18,6 +18,16 @@ Open **Inventory → Products → Pricing** to set MRP, a wholesale price and it
 
 Only an administrator can submit a manual unit price or approve selling below cost. Record a reason when making an exception. The final GST-inclusive charge is checked against the configured MRP. Employee discount limits are in Business settings. Issued invoices retain the applied unit price and price source.
 
+## Quotations and wedding orders
+
+Use **Sales → Quotations and Orders** to select a customer, add catalogue products and set validity and delivery dates. Quotes show physical stock and available-to-sell units. You can issue a quotation before enough stock is available. Save the quotation and download the PDF to share or print.
+
+An administrator confirms an eligible quotation to place reservations against stock. The items stay in physical stock until the final invoice. POS and inventory adjustments respect those reservations. Choose **Mark ready** when the order is prepared.
+
+Record any actual advances after confirmation. Payments appear in the order history and are held as customer advances until invoicing. When delivering the order, record the remaining tender and post the final invoice. Checkout keeps the quoted customer details and agreed prices and applies the available advance once.
+
+Cancelling a confirmed order releases reservations. If there is an advance, record the actual refund method and a reason during cancellation. The payment and cancellation remain visible in the history.
+
 ## Reports
 
 Financial Reports shows journal-recorded revenue net of tax and merchandise credits, COGS, expenses and estimated operating profit for the selected dates. Customer receivables, supplier payables and inventory valuation are current ledger balances. Unreconciled historical purchases are listed separately. Use the transaction views to review historical invoices predating journal tracking.

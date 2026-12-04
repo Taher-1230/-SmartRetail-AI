@@ -15,6 +15,7 @@ from app.schemas.product import (
 )
 from app.schemas.pricing import ProductPricing
 from app.services import pricing_service, product_service
+from app.services.order_service import reserved_quantities
 from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api/products", tags=["Products"])
@@ -73,7 +74,10 @@ def get_by_barcode(
     db: Session = Depends(get_db),
 ) -> ProductRead:
     product = product_service.get_product_by_barcode_or_404(db, barcode)
-    return product_service.to_product_read(product, include_cost=current_user.role == "admin")
+    return product_service.to_product_read(
+        product, include_cost=current_user.role == "admin",
+        available=product.stock_quantity - reserved_quantities(db, [product.id]).get(product.id, 0),
+    )
 
 
 @router.get("/{product_id}", response_model=ProductRead)
@@ -83,7 +87,10 @@ def get_product(
     db: Session = Depends(get_db),
 ) -> ProductRead:
     product = product_service.get_product_or_404(db, product_id)
-    return product_service.to_product_read(product, include_cost=current_user.role == "admin")
+    return product_service.to_product_read(
+        product, include_cost=current_user.role == "admin",
+        available=product.stock_quantity - reserved_quantities(db, [product.id]).get(product.id, 0),
+    )
 
 
 @router.post("", response_model=ProductRead, status_code=status.HTTP_201_CREATED)

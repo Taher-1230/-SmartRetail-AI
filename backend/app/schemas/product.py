@@ -157,6 +157,7 @@ class ProductRead(CamelModel):
     purchase_price: Money | None = None
     selling_price: Money
     stock_quantity: int
+    available_to_sell: int | None = None
     reorder_threshold: int
     is_active: bool
     is_demo: bool

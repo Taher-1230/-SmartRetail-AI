@@ -13,6 +13,7 @@ import { ExpensesPage } from '@/pages/ExpensesPage'
 import { FinancialReportsPage } from '@/pages/FinancialReportsPage'
 import { InventoryPage } from '@/pages/InventoryPage'
 import { LoginPage } from '@/pages/LoginPage'
+import { OrdersPage } from '@/pages/OrdersPage'
 import { OverviewPage } from '@/pages/OverviewPage'
 import { PointOfSalePage } from '@/pages/PointOfSalePage'
 import { ProductsPage } from '@/pages/ProductsPage'
@@ -72,6 +73,7 @@ export function App() {
                 <Route path="/purchases" element={<PurchasesPage />} />
                 <Route path="/transactions" element={<TransactionsPage key="sales" />} />
                 <Route path="/returns" element={<TransactionsPage key="returns" initialTab="returns" />} />
+                <Route path="/orders" element={<OrdersPage />} />
                 <Route path="/business-insights" element={<BusinessInsightsPage />} />
                 <Route
                   path="/ai-intelligence"

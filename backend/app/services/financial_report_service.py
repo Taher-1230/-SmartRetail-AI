@@ -1,15 +1,17 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.finance import JournalEntry, JournalPosting
 from app.models.operations import Expense
+from app.models.order import RetailOrder
 from app.models.purchase import Purchase
 from app.models.sale import Sale
-from app.schemas.operations import ExpenseCategoryTotal, FinancialReport, TenderFlow
+from app.models.sales_return import SalesReturn
+from app.schemas.operations import DeliveryReportRow, ExpenseCategoryTotal, FinancialReport, SalesSegment, TenderFlow
 from app.services import cash_register_service, inventory_service, payable_service, receivable_service
 from app.services.journal_service import TENDER_ACCOUNTS, get_financial_settings
 from app.utils.business_time import business_date
@@ -97,7 +99,29 @@ def report(db: Session, start: date | None, end: date | None) -> FinancialReport
     total = sum_money_to_decimal(dialect, db.scalar(select(raw_sum_money(JournalPosting.amount, dialect)).join(
         JournalEntry, JournalPosting.entry_id == JournalEntry.id,
     ).where(*period)))
+    amount = raw_money_expr(JournalPosting.amount, dialect)
+    signed_sales = case((JournalPosting.credit_account == "REVENUE", amount), else_=-amount)
+    customer_type = func.coalesce(Sale.customer_type_snapshot, "RETAIL")
+    segments = db.execute(
+        select(customer_type, raw_sum_money(signed_sales, dialect)).select_from(JournalPosting)
+        .join(JournalEntry, JournalPosting.entry_id == JournalEntry.id)
+        .outerjoin(SalesReturn, (JournalEntry.source_type == "SALE_RETURN") & (SalesReturn.id == JournalEntry.source_id))
+        .join(Sale, Sale.id == case(
+            (JournalEntry.source_type == "SALE", JournalEntry.source_id), else_=SalesReturn.sale_id,
+        ))
+        .where(*period, or_(JournalPosting.debit_account == "REVENUE", JournalPosting.credit_account == "REVENUE"))
+        .group_by(customer_type).order_by(customer_type)
+    ).all()
+    deliveries = db.scalars(select(RetailOrder).where(
+        RetailOrder.status.in_(("CONFIRMED", "READY")), RetailOrder.is_demo.is_(demo),
+        RetailOrder.delivery_date >= today, RetailOrder.delivery_date <= today + timedelta(days=30),
+    ).order_by(RetailOrder.delivery_date, RetailOrder.order_reference).limit(100)).all()
     return FinancialReport(
+        sales_segments=[SalesSegment(customer_type=kind, revenue=sum_money_to_decimal(dialect, value)) for kind, value in segments],
+        upcoming_deliveries=[
+            DeliveryReportRow(id=row.id, reference=row.order_reference, delivery_date=row.delivery_date,
+                              status=row.status, customer=row.customer_snapshot["name"]) for row in deliveries
+        ],
         start=start, end=end, revenue=revenue, cost_of_goods_sold=cogs, gross_profit=revenue-cogs,
         operating_expenses=expense, estimated_operating_profit=revenue-cogs-expense,
         capital_expenses=net("CAPITAL_EXPENSE"), sales_tax=-net("SALES_TAX"), purchase_tax=net("PURCHASE_TAX"),

@@ -17,6 +17,7 @@ from app.schemas.inventory import (
     StockMovementRead,
 )
 from app.schemas.product import ProductRead
+from app.services.order_service import reserved_quantities
 from app.services.product_service import to_product_read
 from app.utils.errors import ApiError
 from app.utils.money import q2
@@ -162,6 +163,9 @@ def adjust_stock(
                 "NEGATIVE_STOCK",
             )
 
+        reserved = reserved_quantities(tx_db, [product.id]).get(product.id, 0)
+        if new_qty < reserved:
+            raise ApiError(409, "The adjustment would remove stock reserved for confirmed orders.", "RESERVED_STOCK")
         movement_type = payload.movement_type or ("RESTOCK" if payload.quantity_change > 0 else "ADJUSTMENT")
         product.stock_quantity = new_qty
 

@@ -30,6 +30,7 @@ from app.routers import (
     insights,
     inventory,
     operations,
+    orders,
     products,
     purchases,
     returns,
@@ -232,6 +233,7 @@ app.include_router(sales.router)
 app.include_router(suppliers.router)
 app.include_router(finance.router)
 app.include_router(operations.router)
+app.include_router(orders.router)
 app.include_router(purchases.router)
 app.include_router(returns.router)
 app.include_router(import_export.router)

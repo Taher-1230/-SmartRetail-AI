@@ -40,6 +40,12 @@ The mandatory scenario passed on file-backed SQLite and a fresh isolated Postgre
 
 Revision `0010_day6_pricing` adds MRP, wholesale prices and thresholds, quantity tiers, employee discount limits, and immutable sale pricing sources and approvals. Products has an administrator pricing editor. POS requests a pricing preview for wholesale customers and administrator overrides and rejects changed totals at checkout. Pricing tests cover precedence, MRP, authorizations and price snapshots. The full backend suite passed 77 tests with PostgreSQL and restored SQLite coverage. Frontend lint, build and all 21 tests passed.
 
-Next step is Milestone 6. Add quotations, orders, reservations and customer advances that are applied once on invoice conversion.
+## Milestone 6 checkpoint
+
+Revision `0011_day6_wedding_orders` adds quotations, orders, immutable line snapshots, advance payments and order history. Quotation creation works with insufficient stock. Confirmation reserves available stock, and both POS and manual stock reduction check reservations. Advances are liabilities until converted or refunded. Final conversion uses the agreed terms and current inventory cost.
+
+The three focused file-backed tests passed for oversize quotes, competing confirmations, reserved-stock enforcement, duplicate conversion, restoration, and cancellation refunds. The full regression gate passed 80 backend tests with PostgreSQL parity and 21 frontend tests. Frontend lint and build passed.
+
+Next step is Milestone 7. Verify security and recovery, finish release documentation, build the 0.3.0 Windows installer and smoke-test its packed resources and v0.2.2 upgrade.
 
 The journal uses paired debit and credit postings with a shared exact amount. Posted references and histories are immutable. Physical cash is a separate reporting dimension. Legacy reconciliation records verified amounts with audit evidence and creates no historical tender.

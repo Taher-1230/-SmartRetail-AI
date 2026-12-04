@@ -63,6 +63,8 @@ const PAYMENT_OPTIONS: Array<{
   { method: 'BankTransfer', label: 'Bank transfer', icon: Banknote },
 ]
 
+const sellable = (product: Product) => product.availableToSell ?? product.stockQuantity
+
 function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `pos-${crypto.randomUUID()}`
@@ -127,7 +129,7 @@ export function PointOfSalePage() {
     const q = searchQuery.trim().toLowerCase()
     return products
       .filter((p) => {
-        if (hideOutOfStock && p.stockQuantity <= 0) return false
+        if (hideOutOfStock && sellable(p) <= 0) return false
         const matchesCategory = categoryFilter === 'all' || p.category === categoryFilter
         const matchesSearch =
           !q ||
@@ -138,8 +140,8 @@ export function PointOfSalePage() {
         return matchesCategory && matchesSearch
       })
       .sort((a, b) => {
-        const aInStock = a.stockQuantity > 0 ? 0 : 1
-        const bInStock = b.stockQuantity > 0 ? 0 : 1
+        const aInStock = sellable(a) > 0 ? 0 : 1
+        const bInStock = sellable(b) > 0 ? 0 : 1
         if (aInStock !== bInStock) return aInStock - bInStock
         return a.name.localeCompare(b.name)
       })
@@ -147,7 +149,7 @@ export function PointOfSalePage() {
 
   const addProductToCart = (product: Product, fromScanner = false): boolean => {
     setCheckoutError('')
-    if (product.stockQuantity <= 0) {
+    if (sellable(product) <= 0) {
       playScannerFeedback('error', scannerSound)
       showToast({
         variant: 'error',
@@ -162,7 +164,7 @@ export function PointOfSalePage() {
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id)
       if (existing) {
-        if (existing.quantity + 1 > product.stockQuantity) {
+        if (existing.quantity + 1 > sellable(product)) {
           exceededStock = true
           return prev
         }
@@ -180,7 +182,7 @@ export function PointOfSalePage() {
       showToast({
         variant: 'error',
         title: 'Stock limit reached',
-        description: `Only ${product.stockQuantity} units of ${product.name} are available.`,
+        description: `Only ${sellable(product)} units of ${product.name} are available.`,
       })
       return false
     }
@@ -242,7 +244,7 @@ export function PointOfSalePage() {
       return
     }
     const liveProduct = products.find((p) => p.id === productId)
-    const maxAllowed = liveProduct?.stockQuantity ?? 0
+    const maxAllowed = liveProduct ? sellable(liveProduct) : 0
     if (nextQty > maxAllowed) {
       setCheckoutError(
         `Cannot exceed available stock (${maxAllowed} units) for ${liveProduct?.name ?? 'item'}.`,
@@ -342,7 +344,7 @@ export function PointOfSalePage() {
 
   const hasStockConflict = cart.some((item) => {
     const live = products.find((p) => p.id === item.product.id)
-    return !live || item.quantity > live.stockQuantity
+    return !live || item.quantity > sellable(live)
   })
 
   // Safe POS keyboard shortcuts (F2/F4/F8/F9/Escape) without intercepting normal typing
@@ -559,7 +561,7 @@ export function PointOfSalePage() {
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {filteredProducts.map((product) => {
                 const status = getStockStatus(product)
-                const disabled = product.stockQuantity <= 0
+                const disabled = sellable(product) <= 0
                 return (
                   <button
                     key={product.id}
@@ -587,7 +589,7 @@ export function PointOfSalePage() {
                         {formatINR(product.sellingPrice)}
                       </span>
                       <span className="tabular-nums text-[11px] font-medium text-slate-500">
-                        {product.stockQuantity} in stock
+                        {sellable(product) === product.stockQuantity ? `${product.stockQuantity} in stock` : `${sellable(product)} available · ${product.stockQuantity} physical`}
                       </span>
                     </div>
                   </button>
@@ -635,7 +637,7 @@ export function PointOfSalePage() {
                 <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
                   {displayedCart.map((item) => {
                     const liveProd = products.find((p) => p.id === item.product.id)
-                    const maxStock = liveProd?.stockQuantity ?? item.product.stockQuantity
+                    const maxStock = sellable(liveProd ?? item.product)
                     const gross = item.product.sellingPrice * item.quantity
                     const disc = Math.round((gross * item.discountPercent) / 100)
                     return (

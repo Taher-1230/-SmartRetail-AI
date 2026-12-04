@@ -10,12 +10,13 @@ from app.models.category import Category
 from app.models.product import Product
 from app.schemas.product import ProductCreateRequest, ProductRead, ProductUpdateRequest
 from app.services import counter_service, store_setting_service
+from app.services.order_service import reserved_quantities
 from app.utils.errors import ApiError
 from app.utils.money import q4
 from app.utils.security import TokenClaims
 
 
-def to_product_read(product: Product, *, include_cost: bool = True) -> ProductRead:
+def to_product_read(product: Product, *, include_cost: bool = True, available: int | None = None) -> ProductRead:
     category_name = product.category.name if product.category is not None else ""
     return ProductRead(
         id=product.id,
@@ -35,6 +36,7 @@ def to_product_read(product: Product, *, include_cost: bool = True) -> ProductRe
         purchase_price=product.purchase_price if include_cost else None,
         selling_price=product.selling_price,
         stock_quantity=product.stock_quantity,
+        available_to_sell=product.stock_quantity if available is None else available,
         reorder_threshold=product.reorder_threshold,
         is_active=product.is_active,
         is_demo=product.is_demo,
@@ -84,7 +86,8 @@ def list_products(
 
     stmt = stmt.order_by(Product.created_at.desc(), Product.name.asc())
     products = db.scalars(stmt).unique().all()
-    return [to_product_read(p, include_cost=include_cost) for p in products]
+    reserved = reserved_quantities(db, [product.id for product in products])
+    return [to_product_read(p, include_cost=include_cost, available=p.stock_quantity - reserved.get(p.id, 0)) for p in products]
 
 
 def get_product_or_404(db: Session, product_id: uuid.UUID) -> Product:
@@ -275,6 +278,8 @@ def update_product(
                 ],
             )
 
+        if updates.get("is_active") is False and reserved_quantities(tx_db, [product.id]).get(product.id):
+            raise ApiError(409, "This product has stock reserved for a confirmed order.", "RESERVED_STOCK")
         for key, value in updates.items():
             if isinstance(value, str):
                 value = value.strip()
@@ -303,9 +308,11 @@ def deactivate_product(
     def _op(tx_db: Session) -> None:
         if claims is not None:
             revalidate_actor(tx_db, claims=claims, require_admin=True)
-        product = tx_db.get(Product, product_id, populate_existing=True)
+        product = tx_db.get(Product, product_id, with_for_update=True, populate_existing=True)
         if product is None:
             raise ApiError(404, "Product not found.", "PRODUCT_NOT_FOUND")
+        if reserved_quantities(tx_db, [product.id]).get(product.id):
+            raise ApiError(409, "This product has stock reserved for a confirmed order.", "RESERVED_STOCK")
         product.is_active = False
         tx_db.flush()
 

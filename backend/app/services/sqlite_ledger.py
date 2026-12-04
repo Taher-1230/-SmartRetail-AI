@@ -11,12 +11,13 @@ from app.database import Base
 from app.services.sqlite_schema_022 import SCHEMA_022
 
 LEGACY_022_REVISION = "0005_day5_sqlite_and_offline_ops"
-EXPECTED_HEAD_REVISION = "0010_day6_pricing"
+EXPECTED_HEAD_REVISION = "0011_day6_wedding_orders"
 BUSINESS_TABLES = (
     "users", "products", "suppliers", "sales", "sale_items", "purchases",
     "purchase_items", "sales_returns", "return_items", "stock_movements",
     "customers", "journal_entries", "journal_postings", "payments",
     "payment_allocations", "legacy_reconciliations", "cash_sessions", "expenses",
+    "retail_orders", "order_items", "order_tenders", "order_events",
 )
 
 

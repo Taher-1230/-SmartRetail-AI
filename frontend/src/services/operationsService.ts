@@ -77,6 +77,8 @@ export interface FinancialReport {
   expenseCategories: Array<{ name: string; amount: string }>
   receivableAging: Record<string, string>
   payableAging: Record<string, string>
+  salesSegments: Array<{ customerType: string; revenue: string }>
+  upcomingDeliveries: Array<{ id: string; reference: string; deliveryDate: string; status: string; customer: string }>
 }
 export type DateFilters = { start?: string; end?: string; categoryId?: string }
 

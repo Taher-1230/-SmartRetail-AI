@@ -13,8 +13,9 @@ from app.models.sale import Sale, SaleItem
 from app.models.stock_movement import StockMovement
 from app.models.user import User
 from app.schemas.finance import PaymentRead
+from app.schemas.order import OrderCompletion
 from app.schemas.sale import SaleCreateRequest, SaleItemRead, SaleRead
-from app.services import counter_service, pricing_service, receivable_service, store_setting_service
+from app.services import counter_service, order_service, pricing_service, receivable_service, store_setting_service
 from app.services.customer_service import get_customer
 from app.services.journal_service import get_financial_settings, run_financial_write
 from app.utils.business_time import BUSINESS_ZONE, utc_now
@@ -42,6 +43,7 @@ def to_sale_read(db: Session, sale: Sale, *, include_profit: bool = True) -> Sal
         customer_gstin_snapshot=sale.customer_gstin_snapshot,
         customer_type_snapshot=sale.customer_type_snapshot,
         settlement=receivable_service.sale_settlement(db, sale),
+        advance_applied=sale.advance_applied,
         initial_payments=[PaymentRead.model_validate(payment) for payment in initial_payments],
         payment_method=sale.payment_method,  # type: ignore[arg-type]
         bill_type=sale.bill_type,  # type: ignore[arg-type]
@@ -151,16 +153,28 @@ def preview_sale(db: Session, payload: SaleCreateRequest, actor: User) -> Pricin
 
 def create_sale_checkout(
     db: Session,
-    payload: SaleCreateRequest,
+    request: SaleCreateRequest | OrderCompletion,
     cashier: User | None = None,
     *,
     claims: TokenClaims | None = None,
     header_idempotency_key: str | None = None,
 ) -> SaleRead:
-    idempotency_key = (header_idempotency_key or payload.idempotency_key or "").strip() or None
+    converting = isinstance(request, OrderCompletion)
+    legacy_key = request.idempotency_key if isinstance(request, SaleCreateRequest) else None
+    idempotency_key = (header_idempotency_key or legacy_key or "").strip() or None
 
     def _op(tx_db: Session, actor: User, financial_settings: FinancialSettings) -> uuid.UUID:
-        if idempotency_key is not None:
+        order = None
+        if isinstance(request, OrderCompletion):
+            assert request.order_id is not None
+            order = order_service.get_order(tx_db, request.order_id, lock=True)
+            if order.status not in order_service.RESERVED_STATUSES:
+                raise ApiError(409, "This order cannot be converted to another invoice.", "ORDER_STATE")
+            payload = order_service.conversion_payload(order, request)
+        else:
+            payload = request
+
+        if idempotency_key is not None and order is None:
             existing_id = tx_db.scalar(select(Sale.id).where(
                 Sale.idempotency_key == idempotency_key, Sale.finance_recorded.is_(False),
             ))
@@ -168,28 +182,40 @@ def create_sale_checkout(
                 return existing_id
 
         store = store_setting_service.get_or_create_store_setting(tx_db)
-        customer = get_customer(tx_db, payload.customer_id, active_only=True) if payload.customer_id else None
-        is_demo_flag = actor.is_demo or get_settings().active_env == "demo" or (payload.is_demo and actor.role == "admin")
+        customer = get_customer(tx_db, payload.customer_id, active_only=order is None) if payload.customer_id else None
+        is_demo_flag = actor.is_demo or get_settings().active_env == "demo" or (
+            order.is_demo if order is not None else (payload.is_demo and actor.role == "admin")
+        )
 
         ordered_items = load_priced_lines(tx_db, payload, lock=True)
-        for item in ordered_items:
-            if item.quantity > item.product.stock_quantity:
-                raise ApiError(
-                    409,
-                    f'Insufficient stock for "{item.product.name}". Requested {item.quantity}, available {item.product.stock_quantity}.',
-                    "INSUFFICIENT_STOCK",
-                )
-        store_mode = "INCLUSIVE" if store.tax_pricing_mode == "INCLUSIVE" else "EXCLUSIVE"
-        computed, selected_prices, below_cost = pricing_service.compute_pricing(
-            tx_db, payload, ordered_items, customer, store, actor, financial_settings,
-        )
+        order_service.ensure_available_stock(tx_db, ordered_items, excluding=order.id if order else None)
+        advance = Decimal("0.00")
+        agreed_items = {}
+        if order is None:
+            store_mode = "INCLUSIVE" if store.tax_pricing_mode == "INCLUSIVE" else "EXCLUSIVE"
+            computed, selected_prices, below_cost = pricing_service.compute_pricing(
+                tx_db, payload, ordered_items, customer, store, actor, financial_settings,
+            )
+        else:
+            store_mode = order.tax_snapshot["store_mode"]
+            computed, selected_prices, advance = order_service.conversion_terms(tx_db, order, store, ordered_items)
+            agreed_items = {row.product_id: row.product_snapshot for row in order.items}
+            below_cost = any(line.taxable_value < line.total_cost for line in computed.lines)
+            if below_cost and not payload.pricing_approval_reason:
+                raise ApiError(409, "Current cost exceeds the agreed price. Record an approval reason.", "BELOW_COST_APPROVAL")
+            for item, line in zip(ordered_items, computed.lines):
+                if item.product.mrp is not None and line.line_total > item.product.mrp * item.quantity:
+                    raise ApiError(422, f'The agreed price of "{item.product.name}" exceeds MRP.', "MRP_LIMIT")
+
         if payload.expected_total is not None and payload.expected_total != computed.total_amount:
             raise ApiError(409, "The invoice total changed. Review the latest prices before checkout.", "PRICE_QUOTE_CHANGED")
 
         tenders = receivable_service.normalize_tenders(
-            payload.payment_method, payload.cash_received, payload.payments, computed.total_amount,
+            payload.payment_method, payload.cash_received, payload.payments, computed.total_amount - advance,
         )
-        remaining = computed.total_amount - sum((tender.amount for tender in tenders), Decimal("0.00"))
+        remaining = computed.total_amount - advance - sum((tender.amount for tender in tenders), Decimal("0.00"))
+        if remaining > 0 and customer is not None and not customer.is_active:
+            raise ApiError(409, "Settle the order before invoicing an inactive customer.", "INACTIVE_CUSTOMER")
         approver = receivable_service.approve_credit(
             tx_db, actor, financial_settings, customer, remaining, payload.payment_due_date,
             payload.credit_override_reason, is_demo=is_demo_flag,
@@ -197,7 +223,7 @@ def create_sale_checkout(
         cash = next((tender for tender in tenders if tender.method == "Cash"), None)
         cash_received_val = cash.cash_tendered if cash else None
         change_returned_val = cash_received_val - cash.amount if cash and cash_received_val is not None else None
-        if len(tenders) > 1:
+        if len(tenders) > 1 or advance > 0:
             payment_label = "Split"
         elif tenders:
             payment_label = tenders[0].method
@@ -209,6 +235,7 @@ def create_sale_checkout(
         for idx, item in enumerate(ordered_items):
             product, qty = item.product, item.quantity
             selected_price = selected_prices[idx]
+            agreed = agreed_items.get(product.id, {})
             line = computed.lines[idx]
             prev_stock = product.stock_quantity
             new_stock = prev_stock - qty
@@ -217,11 +244,11 @@ def create_sale_checkout(
             sale_items.append(
                 SaleItem(
                     product_id=product.id,
-                    product_name_snapshot=product.name,
-                    sku_snapshot=product.sku,
-                    barcode_snapshot=product.barcode,
-                    category_name_snapshot=product.category.name if product.category else "",
-                    hsn_code_snapshot=product.hsn_code,
+                    product_name_snapshot=agreed.get("name", product.name),
+                    sku_snapshot=agreed.get("sku", product.sku),
+                    barcode_snapshot=agreed.get("barcode", product.barcode),
+                    category_name_snapshot=agreed.get("category", product.category.name if product.category else ""),
+                    hsn_code_snapshot=agreed.get("hsn", product.hsn_code),
                     quantity=qty,
                     unit_purchase_cost=product.purchase_price,
                     unit_purchase_cost_exact=product.purchase_price_exact,
@@ -245,20 +272,22 @@ def create_sale_checkout(
         now = utc_now()
         invoice_number = counter_service.next_invoice_number(tx_db, store.invoice_prefix, now.astimezone(BUSINESS_ZONE))
 
+        profile = order.customer_snapshot if order else {}
         sale = Sale(
             invoice_number=invoice_number,
-            idempotency_key=idempotency_key,
+            idempotency_key=idempotency_key if order is None else None,
             cashier_id=actor.id,
-            customer_name=customer.name if customer else payload.customer_name,
-            customer_phone=customer.phone if customer else payload.customer_phone,
+            customer_name=profile.get("name", customer.name if customer else payload.customer_name),
+            customer_phone=profile.get("phone", customer.phone if customer else payload.customer_phone),
             customer_id=customer.id if customer else None,
-            customer_reference_snapshot=customer.reference if customer else None,
-            customer_address_snapshot=customer.address if customer else None,
-            customer_gstin_snapshot=customer.gstin if customer else None,
-            customer_type_snapshot=customer.customer_type if customer else None,
+            customer_reference_snapshot=profile.get("reference", customer.reference if customer else None),
+            customer_address_snapshot=profile.get("address", customer.address if customer else None),
+            customer_gstin_snapshot=profile.get("gstin", customer.gstin if customer else None),
+            customer_type_snapshot=profile.get("customer_type", customer.customer_type if customer else None),
             payment_method=payment_label,
             finance_recorded=True,
             payment_due_date=payload.payment_due_date if remaining > 0 else None,
+            advance_applied=advance if order else None,
             credit_override_reason=payload.credit_override_reason if approver else None,
             credit_approved_by_id=approver,
             pricing_approval_reason=payload.pricing_approval_reason if below_cost or any(price.source == "OVERRIDE" for price in selected_prices) else None,
@@ -314,11 +343,14 @@ def create_sale_checkout(
             )
 
         receivable_service.post_sale(tx_db, sale, actor, tenders)
+        if order is not None:
+            order_service.complete_conversion(tx_db, order, sale, actor, advance)
         return sale.id
 
     try:
         sale_id = run_financial_write(
-            db, "SALE_CHECKOUT", idempotency_key, payload, _op, claims=claims, actor=cashier,
+            db, "ORDER_COMPLETE" if converting else "SALE_CHECKOUT", idempotency_key, request, _op,
+            claims=claims, actor=cashier, require_admin=converting,
         )
     except IntegrityError as exc:
         raise ApiError(409, "Checkout could not be completed due to a data conflict.", "CHECKOUT_CONFLICT") from exc

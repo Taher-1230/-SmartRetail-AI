@@ -86,6 +86,7 @@ class SaleRead(CamelModel):
     customer_type_snapshot: str | None = None
     settlement: SaleSettlement | None = None
     initial_payments: list[PaymentRead] = Field(default_factory=list)
+    advance_applied: Decimal | None = None
     payment_method: SaleTenderLabel
     bill_type: Literal["TAX_INVOICE", "RETAIL_BILL", "LEGACY_DEMO"]
     discount_mode: Literal["AMOUNT", "PERCENT"]
