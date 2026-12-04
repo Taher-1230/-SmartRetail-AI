@@ -59,7 +59,7 @@ export function CustomersPage() {
     <div className="space-y-4">
       <PageHeader title="Customers" description="Find customer records and manage their billing details." actions={
         <>
-          {isAdmin && <Button variant="outline" onClick={() => setSettings(true)}>Credit settings</Button>}
+          {isAdmin && <Button variant="outline" onClick={() => setSettings(true)}>Business settings</Button>}
           <Button onClick={() => setDialog({})}>New customer</Button>
         </>
       } />

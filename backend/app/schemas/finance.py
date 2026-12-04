@@ -45,6 +45,9 @@ class FinancialSettingsWrite(CamelModel):
     warn_duplicate_phone: bool = True
     employee_credit_sales: bool = False
     employee_collections: bool = False
+    cash_tracking_enabled: bool = False
+    employee_cash_register: bool = False
+    employee_expenses: bool = False
 
     @model_validator(mode="after")
     def check_limit(self) -> "FinancialSettingsWrite":

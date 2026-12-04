@@ -7,7 +7,10 @@ import { AppProvider } from '@/context/AppContext'
 import { useApp } from '@/hooks/useApp'
 import { AppLayout } from '@/layouts/AppLayout'
 import { BusinessInsightsPage } from '@/pages/BusinessInsightsPage'
+import { CashRegisterPage } from '@/pages/CashRegisterPage'
 import { CustomersPage } from '@/pages/CustomersPage'
+import { ExpensesPage } from '@/pages/ExpensesPage'
+import { FinancialReportsPage } from '@/pages/FinancialReportsPage'
 import { InventoryPage } from '@/pages/InventoryPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { OverviewPage } from '@/pages/OverviewPage'
@@ -63,6 +66,9 @@ export function App() {
                 <Route path="/suppliers/:supplierId/account" element={<SupplierAccountPage />} />
                 <Route path="/customers" element={<CustomersPage />} />
                 <Route path="/udhaar" element={<UdhaarPage />} />
+                <Route path="/expenses" element={<ExpensesPage />} />
+                <Route path="/cash-register" element={<CashRegisterPage />} />
+                <Route path="/financial-reports" element={<FinancialReportsPage />} />
                 <Route path="/purchases" element={<PurchasesPage />} />
                 <Route path="/transactions" element={<TransactionsPage key="sales" />} />
                 <Route path="/returns" element={<TransactionsPage key="returns" initialTab="returns" />} />

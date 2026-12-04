@@ -30,6 +30,12 @@ Revision `0008_day6_payables` adds supplier due dates and a marker for purchase 
 
 The purchase tests exercise failed initial payments, competing payment allocations, retry safety, and payments on verified historical balances. The full backend suite passed 72 tests with live PostgreSQL parity, and frontend lint, build and all 21 tests passed.
 
-Next step is Milestone 4. Add expenses, cash register sessions, financial reporting, and the mandatory full financial acceptance scenario on both database engines.
+## Milestone 4 checkpoint
+
+Revision `0009_day6_cash_expenses` adds operating and capital expense records, expense reversals, immutable register sessions and classified cash movements. Business reports separate posted revenue, COGS, expenses, receivables, payables, inventory valuation and tender flows. Reports mark physical cash as incomplete when tracking is disabled.
+
+The mandatory scenario passed on file-backed SQLite and a fresh isolated PostgreSQL 17 database. Both returned revenue INR 4,500, COGS INR 3,000, gross profit INR 1,500, operating expenses INR 300, estimated operating profit INR 1,200, customer receivables INR 1,000, supplier payables INR 10,000, 17 units, inventory valuation INR 17,000, and expected physical cash INR 6,200. Journal debits and credits matched. The SQLite backup test restored the closed register, expense, invoice and purchase, and all four payment allocations. The full backend suite passed 75 tests, including both PostgreSQL parity runs. Frontend lint and build passed with 21 tests.
+
+Next step is Milestone 5. Implement server-priced wholesale thresholds and tiers, MRP, authorizations and immutable pricing snapshots.
 
 The journal uses paired debit and credit postings with a shared exact amount. Posted references and histories are immutable. Physical cash is a separate reporting dimension. Legacy reconciliation records verified amounts with audit evidence and creates no historical tender.

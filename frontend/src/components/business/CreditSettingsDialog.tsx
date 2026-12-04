@@ -37,7 +37,7 @@ export function CreditSettingsDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Store credit settings</DialogTitle>
+          <DialogTitle>Business settings</DialogTitle>
           <DialogDescription>The default applies when you create a customer. Existing customer policies are set on each customer record.</DialogDescription>
         </DialogHeader>
         {settings ? (
@@ -61,6 +61,8 @@ export function CreditSettingsDialog({ onClose }: { onClose: () => void }) {
             <Label className="flex items-center gap-2"><input type="checkbox" checked={settings.warnDuplicatePhone} onChange={(event) => setSettings({ ...settings, warnDuplicatePhone: event.target.checked })} /> Warn about shared phone numbers</Label>
             <Label className="flex items-center gap-2"><input type="checkbox" checked={settings.employeeCreditSales} onChange={(event) => setSettings({ ...settings, employeeCreditSales: event.target.checked })} /> Allow employees to extend customer credit</Label>
             <Label className="flex items-center gap-2"><input type="checkbox" checked={settings.employeeCollections} onChange={(event) => setSettings({ ...settings, employeeCollections: event.target.checked })} /> Allow employees to record collections</Label>
+            <Label className="flex items-center gap-2"><input type="checkbox" checked={settings.employeeCashRegister} onChange={(event) => setSettings({ ...settings, employeeCashRegister: event.target.checked })} /> Allow employees to operate the cash register</Label>
+            <Label className="flex items-center gap-2"><input type="checkbox" checked={settings.employeeExpenses} onChange={(event) => setSettings({ ...settings, employeeExpenses: event.target.checked })} /> Allow employees to record expenses</Label>
             <DialogFooter><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</Button></DialogFooter>
           </form>
         ) : !error && <p role="status">Loading credit settings…</p>}

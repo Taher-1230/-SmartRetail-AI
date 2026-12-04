@@ -19,16 +19,22 @@ from app.schemas.inventory import (
 from app.schemas.product import ProductRead
 from app.services.product_service import to_product_read
 from app.utils.errors import ApiError
+from app.utils.money import q2
 from app.utils.security import TokenClaims
 
 
-def get_inventory_overview(db: Session, *, include_cost: bool = True) -> InventoryOverviewResponse:
+def get_inventory_overview(
+    db: Session, *, include_cost: bool = True, exclude_demo: bool = False, include_inactive: bool = False,
+) -> InventoryOverviewResponse:
     stmt = (
         select(Product)
         .options(joinedload(Product.category))
-        .where(Product.is_active.is_(True))
         .order_by(Product.stock_quantity.asc(), Product.name.asc())
     )
+    if not include_inactive:
+        stmt = stmt.where(Product.is_active.is_(True))
+    if exclude_demo:
+        stmt = stmt.where(Product.is_demo.is_(False))
     products = db.scalars(stmt).unique().all()
 
     total_units = 0
@@ -41,7 +47,7 @@ def get_inventory_overview(db: Session, *, include_cost: bool = True) -> Invento
     items: list[ProductRead] = []
     for prod in products:
         total_units += prod.stock_quantity
-        cost_value += prod.purchase_price * prod.stock_quantity
+        cost_value += (prod.purchase_price_exact or prod.purchase_price) * prod.stock_quantity
         retail_value += prod.selling_price * prod.stock_quantity
         if prod.stock_quantity == 0:
             out_of_stock_count += 1
@@ -54,7 +60,7 @@ def get_inventory_overview(db: Session, *, include_cost: bool = True) -> Invento
     return InventoryOverviewResponse(
         summary=InventorySummaryRead(
             total_units=total_units,
-            cost_value=cost_value if include_cost else None,
+            cost_value=q2(cost_value) if include_cost else None,
             retail_value=retail_value,
             low_stock_count=low_stock_count,
             out_of_stock_count=out_of_stock_count,

@@ -22,10 +22,13 @@ from app.utils.business_time import business_date
 from app.services import dashboard_service, inventory_service
 from app.services.sqlite_bootstrap import _run_alembic_upgrade_sqlite
 from app.utils.security import hash_password
+from tests.test_day6_cash_and_financial_report import EXPECTED as DAY6_EXPECTED, run_financial_acceptance
 from tests.pg_isolation import assert_isolated_schema_active, create_isolated_pg_schema_engine, new_temp_schema_name
 
 
-def _scenario(session: Session, schema: str | None = None) -> tuple[Decimal, Decimal, int, Decimal]:
+def _scenario(
+    session: Session, schema: str | None = None, *, day6: bool = False,
+) -> tuple[Decimal, ...] | tuple[Decimal, Decimal, int, Decimal]:
     if schema:
         assert_isolated_schema_active(session, schema)
     session.add(User(
@@ -49,6 +52,8 @@ def _scenario(session: Session, schema: str | None = None) -> tuple[Decimal, Dec
                 return response.json()
 
             post("/api/auth/login", {"email": "parity@smartretail.example", "password": "ParityTestOnly!2026"}, 200)
+            if day6:
+                return run_financial_acceptance(client, {})
             category = post("/api/categories", {"name": "Parity Bags"})
             product = post("/api/products", {
                 "name": "Travel Bag", "sku": "PARITY-001", "barcode": "PARITY001", "categoryId": category["id"],
@@ -91,7 +96,8 @@ def _scenario(session: Session, schema: str | None = None) -> tuple[Decimal, Dec
         app.dependency_overrides.update(previous)
 
 
-def test_live_postgresql_and_sqlite_financial_parity(tmp_path):
+@pytest.mark.parametrize("day6", [False, True], ids=["day5", "day6-acceptance"])
+def test_live_postgresql_and_sqlite_financial_parity(tmp_path, day6):
     address = os.environ.get("SMARTRETAIL_PARITY_PG_URL")
     if not address:
         pytest.skip("Requires a disposable loopback PostgreSQL test database.")
@@ -107,7 +113,7 @@ def test_live_postgresql_and_sqlite_financial_parity(tmp_path):
     sqlite = create_app_engine(f"sqlite+pysqlite:///{sqlite_file.as_posix()}")
     try:
         with Session(sqlite, autoflush=False, expire_on_commit=False) as db:
-            sqlite_result = _scenario(db)
+            sqlite_result = _scenario(db, day6=day6)
             assert db.execute(text("SELECT typeof(total_amount) FROM sales")).scalar_one() == "integer"
     finally:
         sqlite.dispose()
@@ -130,13 +136,14 @@ def test_live_postgresql_and_sqlite_financial_parity(tmp_path):
         config.set_main_option("sqlalchemy.url", address.replace("%", "%%"))
         command.upgrade(config, "head")
         with Session(scoped, autoflush=False, expire_on_commit=False) as db:
-            pg_result = _scenario(db, schema)
+            pg_result = _scenario(db, schema, day6=day6)
             assert db.execute(text("SELECT pg_typeof(total_amount)::text FROM sales")).scalar_one() == "numeric"
         with admin.connect() as connection:
             assert connection.execute(text(
                 "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"
             )).scalar_one() == 0
-        expected = Decimal("3000.00"), Decimal("1000.00"), 18, Decimal("18000.00")
+        expected = (tuple(Decimal(value) for value in DAY6_EXPECTED.values()) if day6 else
+                    (Decimal("3000.00"), Decimal("1000.00"), 18, Decimal("18000.00")))
         assert sqlite_result == pg_result == expected
         print("PostgreSQL and SQLite exact ledger totals:", expected)
     finally:

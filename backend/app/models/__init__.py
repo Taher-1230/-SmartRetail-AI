@@ -4,6 +4,7 @@ from app.models.finance import (
     Customer, FinancialRequest, FinancialSettings, JournalEntry, JournalPosting,
     LegacyReconciliation, Payment, PaymentAllocation,
 )
+from app.models.operations import CashSession, Expense, ExpenseCategory
 from app.models.product import Product
 from app.models.purchase import Purchase, PurchaseItem
 from app.models.sale import Sale, SaleItem
@@ -16,6 +17,9 @@ from app.models.user import User
 __all__ = [
     "User",
     "Customer",
+    "CashSession",
+    "Expense",
+    "ExpenseCategory",
     "FinancialSettings",
     "FinancialRequest",
     "JournalEntry",

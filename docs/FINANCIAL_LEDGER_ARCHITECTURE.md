@@ -22,6 +22,12 @@ Confirming a purchase debits inventory for acquisition cost excluding separately
 
 Later supplier payments debit the payable account and credit the tender recorded by the administrator. Allocation rows show which supplier bills the payment settles. Supplier statements report verified outstanding amounts and identify historical bills awaiting reconciliation. Payment vouchers list the allocated purchases.
 
+## Expenses and cash register
+
+Operating and capital expenses debit separate accounts and credit the actual recorded tender. A correction references the original expense and reverses its exact journal lines. Opening the register records the starting balance. Later cash postings carry the open session ID, so collections, expenses, refunds and supplier payments contribute once to physical cash. UPI, card and bank tenders use their own accounts.
+
+Register variance is the counted amount minus the sum of opening cash and net cash postings tied to the session. Each closing stores its expected and counted cash, the audit actors and notes. Corrections to closed sessions are new movements linked to the original session.
+
 ## Historical balances
 
 The v0.2.2 migration preserves invoices, stock, costs, store identity, and administrator accounts. It adds empty journal and payment tables and the default disabled credit policy. Historical purchases have an unknown settlement status until verified. A recorded opening balance uses the opening balance account to establish a verified receivable or payable without recording a tender. Reconciliation preserves the source reference, reason, effective date, administrator, and revision chain.

@@ -3,10 +3,12 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db, run_in_write_transaction
 from app.dependencies.auth import get_current_claims, get_current_user, require_admin, require_admin_claims, revalidate_actor
+from app.models.operations import CashSession
 from app.models.user import User
 from app.schemas.finance import (
     CollectionInput, CustomerCreate, CustomerRead, CustomerStatement, CustomerUpdate, FinancialSettingsWrite, PaymentRead, RefundInput,
@@ -15,6 +17,7 @@ from app.schemas.finance import (
 from app.schemas.purchase import SupplierPaymentRequest, SupplierStatement
 from app.services import customer_service, customer_statement_service, journal_service, legacy_finance_service
 from app.services import payable_service, purchase_service, receivable_service
+from app.utils.errors import ApiError
 from app.utils.security import TokenClaims
 
 router = APIRouter(prefix="/api", tags=["Business"])
@@ -69,8 +72,13 @@ def update_settings(
     def update(tx: Session) -> FinancialSettingsWrite:
         settings = journal_service.get_financial_settings(tx, lock=True)
         actor = revalidate_actor(tx, claims=claims, require_admin=True)
-        for field, value in payload.model_dump().items():
+        changes = payload.model_dump(exclude_unset=True)
+        if changes.get("cash_tracking_enabled") is False and tx.scalar(select(CashSession.id).where(CashSession.open_key == 1)):
+            raise ApiError(409, "Close the current register before disabling cash tracking.", "REGISTER_ALREADY_OPEN")
+        for field, value in changes.items():
             setattr(settings, field, value)
+        if "default_credit_policy" in changes and changes["default_credit_policy"] != "FIXED_LIMIT":
+            settings.default_credit_limit = None
         settings.updated_by_id = actor.id
         return FinancialSettingsWrite.model_validate(settings)
 

@@ -42,6 +42,9 @@ export interface CreditSettings {
   warnDuplicatePhone: boolean
   employeeCreditSales: boolean
   employeeCollections: boolean
+  employeeCashRegister: boolean
+  employeeExpenses: boolean
+  cashTrackingEnabled: boolean
 }
 
 type CreditOverride = { creditPolicy?: CreditPolicy; creditLimit?: string | null }

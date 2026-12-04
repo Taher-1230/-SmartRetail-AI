@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import {
+  Banknote,
   BarChart3,
   Boxes,
   Building2,
@@ -7,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  FileChartColumn,
   LineChart,
   Package,
   Receipt,
@@ -32,6 +34,9 @@ const NAV_ITEMS = [
   { group: 'Analytics', label: 'Business Insights', to: '/business-insights', icon: LineChart, adminOnly: false },
   { group: 'Business', label: 'Customers', to: '/customers', icon: UsersRound, adminOnly: false },
   { group: 'Business', label: 'Udhaar', to: '/udhaar', icon: BookOpen, adminOnly: false },
+  { group: 'Business', label: 'Expenses', to: '/expenses', icon: Receipt, adminOnly: false },
+  { group: 'Business', label: 'Cash Register', to: '/cash-register', icon: Banknote, adminOnly: false },
+  { group: 'Analytics', label: 'Financial Reports', to: '/financial-reports', icon: FileChartColumn, adminOnly: true },
   { group: 'System', label: 'Settings', to: '/settings', icon: Settings, adminOnly: false },
 ] as const
 

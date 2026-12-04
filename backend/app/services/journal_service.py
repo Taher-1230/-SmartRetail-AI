@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.database import run_in_write_transaction
 from app.dependencies.auth import revalidate_actor
 from app.models.finance import FinancialRequest, FinancialSettings, JournalEntry, JournalPosting, Payment, PaymentAllocation
+from app.models.operations import CashSession
 from app.models.user import User
 from app.schemas.finance import TenderInput
 from app.services.counter_service import next_dated_document_ref
@@ -54,7 +55,8 @@ def get_financial_settings(db: Session, *, lock: bool = False) -> FinancialSetti
     if not lock:
         return FinancialSettings(
             id=1, default_credit_policy="DISABLED", warn_duplicate_phone=True,
-            employee_credit_sales=False, employee_collections=False,
+            employee_credit_sales=False, employee_collections=False, cash_tracking_enabled=False,
+            employee_cash_register=False, employee_expenses=False,
         )
     insert_settings = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
     db.execute(insert_settings(FinancialSettings).values(id=1).on_conflict_do_nothing(index_elements=["id"]))
@@ -121,11 +123,20 @@ def post_journal(
     reverses_id: UUID | None = None,
     note: str = "",
     is_demo: bool = False,
+    adjusts_session_id: UUID | None = None,
 ) -> UUID:
     """Insert complete paired postings before sealing their immutable header."""
     lines = list(postings)
     if not lines or any(line.amount <= 0 or q2(line.amount) != line.amount for line in lines):
         raise ValueError("Journal postings require positive whole-paise amounts.")
+    demo_mode = get_settings().active_env == "demo"
+    demo_record = is_demo or actor.is_demo or demo_mode
+    cash_session_id = None
+    if (demo_mode or not demo_record) and any("CASH" in (line.debit, line.credit) for line in lines):
+        if get_financial_settings(db).cash_tracking_enabled:
+            cash_session_id = db.scalar(select(CashSession.id).where(CashSession.open_key == 1))
+            if cash_session_id is None:
+                raise ApiError(409, "Open the cash register before recording a cash transaction.", "REGISTER_NOT_OPEN")
     entry_id = uuid4()
     db.execute(insert(JournalPosting.__table__), [
         {"entry_id": entry_id, "position": position, "debit_account": line.debit,
@@ -136,7 +147,7 @@ def post_journal(
         id=entry_id, source_type=source_type, source_id=source_id, event_type=event_type,
         effective_date=effective_date or business_date(), actor_id=actor.id, customer_id=customer_id,
         supplier_id=supplier_id, reverses_id=reverses_id, note=note,
-        is_demo=is_demo or actor.is_demo or get_settings().active_env == "demo",
+        is_demo=demo_record, cash_session_id=cash_session_id, adjusts_session_id=adjusts_session_id,
     ))
     return entry_id
 

@@ -42,6 +42,9 @@ class FinancialSettings(Base):
     warn_duplicate_phone: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     employee_credit_sales: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     employee_collections: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    cash_tracking_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    employee_cash_register: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    employee_expenses: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updated_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
 
@@ -86,6 +89,8 @@ class JournalEntry(Base):
     customer_id: Mapped[UUID | None] = mapped_column(ForeignKey("customers.id", ondelete="RESTRICT"), index=True)
     supplier_id: Mapped[UUID | None] = mapped_column(ForeignKey("suppliers.id", ondelete="RESTRICT"), index=True)
     reverses_id: Mapped[UUID | None] = mapped_column(ForeignKey("journal_entries.id", ondelete="RESTRICT"), unique=True)
+    cash_session_id: Mapped[UUID | None] = mapped_column(ForeignKey("cash_sessions.id", ondelete="RESTRICT"), index=True)
+    adjusts_session_id: Mapped[UUID | None] = mapped_column(ForeignKey("cash_sessions.id", ondelete="RESTRICT"), index=True)
     note: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
