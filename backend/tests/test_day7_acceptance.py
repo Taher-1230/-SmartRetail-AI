@@ -1,6 +1,7 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
+from app.services import sale_service
 from app.services.sqlite_ledger import open_sqlite_file
 from app.utils.business_time import business_date
 from tests.test_restore_stabilization import HEADERS, ledger_workspace
@@ -57,7 +58,7 @@ def test_acceptance_stock_cash_and_ledger_agree(ledger_workspace):
     }, "cash-bag")
     assert cash["totalAmount"] == 1500 and cash["changeReturned"] == 500
     upi = post("/api/sales", {
-        "paymentMethod": "UPI", "extraDiscountInput": "20",
+        "paymentMethod": "UPI", "extraDiscountAmount": "20",
         "items": [{"productId": handbags["id"], "quantity": 1}],
     }, "discount-upi")
     assert Decimal(str(upi["totalAmount"])) == Decimal("579.99")
@@ -147,24 +148,25 @@ def test_acceptance_stock_cash_and_ledger_agree(ledger_workspace):
         assert db.execute("PRAGMA foreign_key_check").fetchone() is None
 
 
-def test_dashboard_uses_shop_day_boundaries(ledger_workspace):
-    client, paths = ledger_workspace
+def test_dashboard_uses_shop_day_boundaries(ledger_workspace, monkeypatch):
+    client, _paths = ledger_workspace
     category = client.post("/api/categories", headers=HEADERS, json={"name": "Boundary fixture"}).json()
     product = client.post("/api/products", headers=HEADERS, json={
         "name": "Boundary bag", "sku": "BOUNDARY", "barcode": "BOUNDARY", "categoryId": category["id"],
         "brand": "Fixture", "colour": "Navy", "size": "Small",
         "sellingPrice": "30.25", "purchasePrice": "15", "stockQuantity": 4, "reorderThreshold": 1,
     }).json()
-    invoices = []
-    for ordinal in range(3):
+    stamps = (
+        datetime(2025, 3, 3, 18, 29, 59, 999999, tzinfo=timezone.utc),
+        datetime(2025, 3, 3, 18, 30, 0, 0, tzinfo=timezone.utc),
+        datetime(2025, 3, 4, 18, 29, 59, 999999, tzinfo=timezone.utc),
+    )
+    for ordinal, stamp in enumerate(stamps):
+        monkeypatch.setattr(sale_service, "utc_now", lambda value=stamp: value)
         sale = client.post("/api/sales", headers={**HEADERS, "Idempotency-Key": f"shop-day-{ordinal}"}, json={
             "paymentMethod": "UPI", "items": [{"productId": product["id"], "quantity": 1}],
         })
         assert sale.status_code == 201, sale.json()
-        invoices.append(sale.json()["id"].replace("-", ""))
-    stamps = ("2025-03-03 18:29:59.999999", "2025-03-03 18:30:00.000000", "2025-03-04 18:29:59.999999")
-    with open_sqlite_file(paths.db_file, mode="rw") as db:
-        db.executemany("UPDATE sales SET created_at=? WHERE id=?", zip(stamps, invoices))
     params = {"startDate": date(2025, 3, 4), "endDate": date(2025, 3, 4)}
     summary = client.get("/api/dashboard/summary", headers=HEADERS, params=params).json()
     trend = client.get("/api/dashboard/revenue", headers=HEADERS, params=params).json()
