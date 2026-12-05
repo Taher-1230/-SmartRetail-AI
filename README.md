@@ -4,7 +4,7 @@ A full-stack offline-first Windows desktop and web retail management platform bu
 
 ## Day 7 Windows release candidate
 
-SmartRetail `1.0.0-rc.1` includes the Day 6 business workflows and the Day 7 corrections to reservations, exact-value display, business dates, financial reports, print formats and desktop shutdown. It uses the existing Windows application ID and workspace paths. See the [verification report](docs/DAY7_TEST_REPORT.md) for the installer and checksum, [manual acceptance](docs/DAY7_MANUAL_ACCEPTANCE.md) for an isolated workspace and expected totals, and the [deployment guide](docs/PRODUCTION_DEPLOYMENT_GUIDE.md) for the workstation sign-off.
+SmartRetail `1.0.0-rc.2` includes the Day 6 business workflows, Day 7 RC.1 corrections to reservations, exact-value display, business dates, financial reports, print formats and desktop shutdown, and RC.2 stabilization fixes (trusted recovery clipboard IPC, empty-category navigation guidance, SQLite/Demo environment wording, Decimal-string invoice PDF normalization, styled multi-sheet sales/returns XLSX exports, Overview chart tooltip & POS override clarity). It uses the existing Windows application ID and workspace paths. See the [verification report](docs/DAY7_TEST_REPORT.md) for the installer and checksum, [manual acceptance](docs/DAY7_MANUAL_ACCEPTANCE.md) for an isolated workspace and expected totals, and the [deployment guide](docs/PRODUCTION_DEPLOYMENT_GUIDE.md) for the workstation sign-off.
 
 ## Monorepo Structure
 

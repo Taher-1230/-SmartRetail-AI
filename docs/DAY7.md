@@ -1,6 +1,6 @@
 # SmartRetail Day 7 release candidate
 
-Day 7 starts from the published Day 6 commit `70b28aea8d4dfad085c71a1cb7208c84d54d9af0` on `feature/day6-business-management`. The candidate is Windows x64 `1.0.0-rc.1` with application ID `com.jantacreation.smartretail`. The schema remains at the Day 6 Alembic head `0011_day6_wedding_orders`. Fresh workspaces and v0.2.2 upgrades use the existing migration and detached-restore paths.
+Day 7 starts from the published Day 6 commit `70b28aea8d4dfad085c71a1cb7208c84d54d9af0` on `feature/day6-business-management`. The current release candidate is Windows x64 `1.0.0-rc.2` (stabilized from `1.0.0-rc.1`) with application ID `com.jantacreation.smartretail`. The schema remains at the Day 6 Alembic head `0011_day6_wedding_orders`. Fresh workspaces, `1.0.0-rc.1` upgrades, and `v0.2.2` upgrades use the existing migration and detached-restore paths.
 
 | Area | Change |
 | --- | --- |

@@ -33,8 +33,27 @@ async function checkPrint() {
       sandbox: true, javascript: false, webSecurity: true, partition: 'smartretail-print-qa' },
   })
   try {
+    const decimalStringInvoice = {
+      ...invoice,
+      invoiceNumber: 'JC-20261205-0099',
+      billType: 'TAX_INVOICE',
+      customerPhone: '9876543210',
+      subtotal: '1000.00',
+      discountTotal: '0.00',
+      taxAmount: '50.00',
+      cgstAmount: '0.00',
+      sgstAmount: '0.00',
+      igstAmount: '50.00',
+      totalAmount: '1050.00',
+      advanceApplied: '200.00',
+      balanceDue: '850.00',
+      items: [{ name, quantity: 2, sku: 'D7-TRAVEL-0001', hsnCode: '4202', unitPrice: '500.00', taxRate: '5.00', lineTotal: '1050.00' }],
+    }
     const cases = [
       ...['A4', '58MM', '80MM'].map((format) => ['invoice-' + format, { ...invoice, format }]),
+      ...['A4', '58MM', '80MM'].map((format) => ['decimal-invoice-' + format, { ...decimalStringInvoice, format }]),
+      ['retail-bill-A4', { ...decimalStringInvoice, billType: 'RETAIL_BILL', taxAmount: '0.00', igstAmount: '0.00', items: [{ ...decimalStringInvoice.items[0], taxRate: '0.00' }], format: 'A4' }],
+      ['legacy-demo-A4', { ...decimalStringInvoice, billType: 'LEGACY_DEMO', format: 'A4' }],
       ...['40x25', '50x25', 'A4'].map((size) => ['labels-' + size, { ...labels, size }]),
     ]
     for (const [filename, input] of cases) {
@@ -45,7 +64,7 @@ async function checkPrint() {
       assert(pdf.subarray(0, 4).equals(Buffer.from('%PDF')))
       await fs.writeFile(path.join(root, filename + '.pdf'), pdf)
     }
-    await fs.writeFile(path.join(root, 'complete.txt'), 'Rendered six samples with Electron ' + process.versions.electron)
+    await fs.writeFile(path.join(root, 'complete.txt'), 'Rendered ' + cases.length + ' samples with Electron ' + process.versions.electron)
   } finally {
     win.destroy()
   }

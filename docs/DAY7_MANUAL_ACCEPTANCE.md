@@ -7,7 +7,7 @@ Use fictional data in a disposable Real Store workspace. Keep a separate sheet f
 1. Use the Windows x64 candidate in the release report. For application acceptance without installing it, use the verified extracted application and the launcher from the repository root.
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-day7-acceptance.ps1 -Application .\build\day7-rc1\win-unpacked\SmartRetail.exe
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-day7-acceptance.ps1 -Application .\build\day7-rc2\win-unpacked\SmartRetail.exe
    ```
 
 2. Save the printed acceptance workspace path. To resume, supply the same application executable and add `-Workspace '<printed path>'`. The launcher supplies a separate ledger root and Chromium profile. In Settings, confirm the desktop data directory matches the printed ledger root before entering any samples.
@@ -94,3 +94,15 @@ Close the register at ₹4,701.50 with note **Fictional variance**. Confirm the 
 - [ ] Scan printed 40×25 mm and 50×25 mm labels with the shop’s keyboard-wedge scanner. Repeat a scan, check quantity, test a missing code, and confirm Enter termination. Use F2, F4, F8, F9, and Escape.
 - [ ] Print and measure an A4 invoice, 58 mm receipt, 80 mm receipt, and both barcode sizes. Compare printed amounts and measure page scale and barcode quiet zones. Check driver orientation, receipt cutoff, and repeat-print alignment.
 - [ ] Capture the Windows build, driver names, scanner model, installer hash, results and any discrepancies. See the [hardware setup guide](HARDWARE_SETUP_GUIDE.md).
+
+## Practical 1.0.0-rc.2 retest checklist
+
+Use this quick checklist during operator acceptance of `1.0.0-rc.2` to re-verify all issues found in RC.1:
+
+- [ ] **BUG-001 (Clipboard)**: Click **Copy Code** on setup Step 5 and Settings Security recovery rotation; verify the recovery code actually pastes cleanly into Notepad and that `Recovery code copied` only shows on success.
+- [ ] **BUG-002 (Empty Category CTA)**: In a fresh store with 0 categories, open **Products**, verify **Add Product** explains why it is disabled, click **Create Category**, add a category, and click **Return to Products**.
+- [ ] **BUG-003 (Environment wording)**: Verify Overview and Settings say `Local SQLite (Real Store)` / `Demo Mode SQLite` instead of PostgreSQL copy.
+- [ ] **BUG-004 (Invoice & Return PDF)**: Save/print `A4`, `80mm`, and `58mm` PDFs for both GST-disabled bills and GST invoices (plus split/advance/return credit slips) and open the saved PDFs.
+- [ ] **BUG-005 (Excel Export)**: Export **Sales XLSX**, open it in Excel/LibreOffice Calc, verify currency formatting (`₹`), wrapped headers, frozen top row, `PaymentStatus` / `NetSalesAfterReturns`, and the `Returns & Refunds` tab.
+- [ ] **BUG-007 (Overview tooltip & Avg label)**: Hover the dashboard revenue trend chart to confirm the tooltip value matches Revenue/Gross Profit cleanly, and verify KPI subtitles say `Avg gross bill (excl. tax)`.
+- [ ] **ISSUE-006 (POS quantities & overrides)**: Scan a ₹1,500 item 4 times (or set Qty = 4) and confirm `₹6,000.00`; verify Clear Cart resets any manual unit-price override and check that overrides >2× catalog price show a confirmation warning.
