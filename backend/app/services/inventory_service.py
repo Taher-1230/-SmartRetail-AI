@@ -37,6 +37,7 @@ def get_inventory_overview(
     if exclude_demo:
         stmt = stmt.where(Product.is_demo.is_(False))
     products = db.scalars(stmt).unique().all()
+    reserved = reserved_quantities(db) if products else {}
 
     total_units = 0
     cost_value = Decimal("0.00")
@@ -56,7 +57,9 @@ def get_inventory_overview(
             low_stock_count += 1
         else:
             healthy_stock_count += 1
-        items.append(to_product_read(prod, include_cost=include_cost))
+        items.append(to_product_read(
+            prod, include_cost=include_cost, available=prod.stock_quantity - reserved.get(prod.id, 0),
+        ))
 
     return InventoryOverviewResponse(
         summary=InventorySummaryRead(

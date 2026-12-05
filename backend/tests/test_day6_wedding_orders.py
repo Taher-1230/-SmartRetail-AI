@@ -40,6 +40,9 @@ def test_quote_can_exceed_stock_but_reservations_and_pos_cannot(ledger_workspace
     assert winner["items"][0]["physicalStock"] == 10
     assert winner["items"][0]["availableToSell"] == 3
     assert client.get("/api/products", headers=HEADERS).json()["items"][0]["availableToSell"] == 3
+    inventory = client.get("/api/inventory", headers=HEADERS).json()
+    assert inventory["items"][0]["stockQuantity"] == 10
+    assert inventory["items"][0]["availableToSell"] == 3
 
     sale = {"paymentMethod": "UPI", "items": [{"productId": product["id"], "quantity": 4}]}
     assert _post(client, "/api/sales", sale, "reserved-sale", expected=409)["code"] == "INSUFFICIENT_STOCK"

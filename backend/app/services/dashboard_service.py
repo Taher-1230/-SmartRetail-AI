@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -14,6 +14,8 @@ from app.schemas.dashboard import (
     RevenueTrendPointRead,
     TopProductPointRead,
 )
+from app.utils.business_time import business_date, business_range
+from app.utils.errors import ApiError
 from app.utils.money import q2, raw_money_expr, raw_sum_money, sum_money_to_decimal
 
 
@@ -23,25 +25,20 @@ def _cutoff_for_range(
     end_date: str | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     if start_date or end_date:
-        start_dt = (
-            datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc)
-            if start_date
-            else None
-        )
-        end_dt = (
-            datetime.fromisoformat(end_date).replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
-            if end_date
-            else None
-        )
-        return start_dt, end_dt
+        try:
+            start = date.fromisoformat(start_date) if start_date else None
+            end = date.fromisoformat(end_date) if end_date else None
+            first, after = business_range(start or end, end or start)
+        except (ValueError, OverflowError) as exc:
+            raise ApiError(422, "Choose valid dates in chronological order.", "INVALID_DATE_RANGE") from exc
+        return first if start else None, after if end else None
 
     if range_key == "all":
         return None, None
     days_map = {"7d": 7, "30d": 30, "90d": 90}
     days = days_map.get(range_key, 30)
-    now = datetime.now(timezone.utc)
-    cutoff = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    return cutoff, None
+    today = business_date()
+    return business_range(today - timedelta(days=days - 1), today)
 
 
 def _net_sale_expr(dialect_name: str):
@@ -80,7 +77,7 @@ def get_dashboard_summary(
     if start_dt is not None:
         stmt = stmt.where(Sale.created_at >= start_dt)
     if end_dt is not None:
-        stmt = stmt.where(Sale.created_at <= end_dt)
+        stmt = stmt.where(Sale.created_at < end_dt)
 
     net_rev_raw, tax_raw, gross_profit_raw, txn_count = db.execute(stmt).one()
 
@@ -96,7 +93,7 @@ def get_dashboard_summary(
     if start_dt is not None:
         ret_stmt = ret_stmt.where(SalesReturn.created_at >= start_dt)
     if end_dt is not None:
-        ret_stmt = ret_stmt.where(SalesReturn.created_at <= end_dt)
+        ret_stmt = ret_stmt.where(SalesReturn.created_at < end_dt)
     ret_rev_raw, ret_tax_raw, ret_profit_raw = db.execute(ret_stmt).one()
 
     gross_net_rev = sum_money_to_decimal(dialect, net_rev_raw)
@@ -172,16 +169,16 @@ def get_revenue_trend(
     if start_dt is not None:
         stmt = stmt.where(Sale.created_at >= start_dt)
     if end_dt is not None:
-        stmt = stmt.where(Sale.created_at <= end_dt)
+        stmt = stmt.where(Sale.created_at < end_dt)
 
     rows = db.execute(stmt).all()
     buckets: dict[str, dict[str, object]] = {}
 
     if range_key in {"7d", "30d", "90d"} and not start_date and not end_date:
         days = {"7d": 7, "30d": 30, "90d": 90}[range_key]
-        now = datetime.now(timezone.utc)
+        today = business_date()
         for offset in range(days - 1, -1, -1):
-            d = now - timedelta(days=offset)
+            d = today - timedelta(days=offset)
             key = d.strftime("%Y-%m-%d")
             buckets[key] = {
                 "label": d.strftime("%d %b"),
@@ -191,10 +188,11 @@ def get_revenue_trend(
             }
 
     for created_at, net_rev_raw, gross_profit in rows:
-        key = created_at.strftime("%Y-%m-%d")
+        local_day = business_date(created_at)
+        key = local_day.isoformat()
         if key not in buckets:
             buckets[key] = {
-                "label": created_at.strftime("%d %b"),
+                "label": local_day.strftime("%d %b"),
                 "revenue": Decimal("0.00"),
                 "profit": Decimal("0.00"),
                 "transactions": 0,
@@ -212,12 +210,13 @@ def get_revenue_trend(
     if start_dt is not None:
         ret_stmt = ret_stmt.where(SalesReturn.created_at >= start_dt)
     if end_dt is not None:
-        ret_stmt = ret_stmt.where(SalesReturn.created_at <= end_dt)
+        ret_stmt = ret_stmt.where(SalesReturn.created_at < end_dt)
     for ret_at, sub_ref, prof_rev in db.execute(ret_stmt).all():
-        key = ret_at.strftime("%Y-%m-%d")
+        local_day = business_date(ret_at)
+        key = local_day.isoformat()
         if key not in buckets:
             buckets[key] = {
-                "label": ret_at.strftime("%d %b"),
+                "label": local_day.strftime("%d %b"),
                 "revenue": Decimal("0.00"),
                 "profit": Decimal("0.00"),
                 "transactions": 0,
@@ -258,7 +257,7 @@ def get_category_sales(
     if start_dt is not None:
         stmt = stmt.where(Sale.created_at >= start_dt)
     if end_dt is not None:
-        stmt = stmt.where(Sale.created_at <= end_dt)
+        stmt = stmt.where(Sale.created_at < end_dt)
 
     stmt = stmt.group_by(SaleItem.category_name_snapshot)
     rows = db.execute(stmt).all()
@@ -283,7 +282,7 @@ def get_category_sales(
     if start_dt is not None:
         ret_stmt = ret_stmt.where(SalesReturn.created_at >= start_dt)
     if end_dt is not None:
-        ret_stmt = ret_stmt.where(SalesReturn.created_at <= end_dt)
+        ret_stmt = ret_stmt.where(SalesReturn.created_at < end_dt)
     ret_stmt = ret_stmt.group_by(SaleItem.category_name_snapshot)
     for cat, rev_ref_raw, qty_ref in db.execute(ret_stmt).all():
         if cat in by_cat:
@@ -328,7 +327,7 @@ def get_top_products(
     if start_dt is not None:
         stmt = stmt.where(Sale.created_at >= start_dt)
     if end_dt is not None:
-        stmt = stmt.where(Sale.created_at <= end_dt)
+        stmt = stmt.where(Sale.created_at < end_dt)
 
     rows = db.execute(stmt).all()
     grouped: dict[str, dict[str, object]] = defaultdict(dict)
@@ -363,7 +362,7 @@ def get_top_products(
     if start_dt is not None:
         ret_stmt = ret_stmt.where(SalesReturn.created_at >= start_dt)
     if end_dt is not None:
-        ret_stmt = ret_stmt.where(SalesReturn.created_at <= end_dt)
+        ret_stmt = ret_stmt.where(SalesReturn.created_at < end_dt)
     for pid, qty_ref, net_ref in db.execute(ret_stmt).all():
         key = str(pid)
         if key in grouped:

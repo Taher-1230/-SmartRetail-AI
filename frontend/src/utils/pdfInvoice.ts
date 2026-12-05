@@ -55,8 +55,9 @@ export function buildInvoicePdf(
   // Header
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(format === 'A4' ? 15 : 10)
-  doc.text(storeTitle, pageWidthMm / 2, y, { align: 'center' })
-  y += format === 'A4' ? 6 : 4.5
+  const titleLines = doc.splitTextToSize(storeTitle, contentWidth) as string[]
+  doc.text(titleLines, pageWidthMm / 2, y, { align: 'center' })
+  y += titleLines.length * (format === 'A4' ? 6 : 4.5)
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(format === 'A4' ? 9 : 7)
@@ -114,9 +115,13 @@ export function buildInvoicePdf(
   }
 
   for (const [k, v] of metaRows) {
+    const lineHeight = format === 'A4' ? 4.5 : 3.4
+    const valueWidth = contentWidth - doc.getTextWidth(k + ':') - 2
+    const wrapped = doc.splitTextToSize(v, valueWidth) as string[]
+    ensureSpace(lineHeight * wrapped.length)
     doc.text(`${k}:`, margin, y)
-    doc.text(v, pageWidthMm - margin, y, { align: 'right' })
-    y += format === 'A4' ? 4.5 : 3.4
+    doc.text(wrapped, pageWidthMm - margin, y, { align: 'right' })
+    y += lineHeight * wrapped.length
   }
 
   y += 1.5

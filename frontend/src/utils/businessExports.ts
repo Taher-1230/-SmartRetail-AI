@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf'
-
 type ReportRow = Array<string | number>
 
 function csvCell(value: string | number): string {
@@ -21,6 +19,7 @@ export function downloadBusinessCsv(filename: string, rows: ReportRow[]): void {
 export async function downloadBusinessPdf(
   filename: string, title: string, context: string[], headings: string[], rows: ReportRow[],
 ): Promise<void> {
+  const { jsPDF } = await import('jspdf')
   const doc = new jsPDF({ orientation: 'landscape' })
   const width = doc.internal.pageSize.getWidth() - 24
   const colWidth = width / headings.length

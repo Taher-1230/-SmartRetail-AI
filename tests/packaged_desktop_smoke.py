@@ -2,6 +2,8 @@
 
 import argparse
 from contextlib import closing, contextmanager
+import ctypes
+from ctypes import wintypes
 from datetime import datetime
 from decimal import Decimal
 import hashlib
@@ -65,7 +67,28 @@ def clean_process(process):
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW, check=False,
         )
+        if process.poll() is None:
+            process.kill()
         process.wait(timeout=10)
+
+
+def close_desktop_window(process):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = (callback_type, wintypes.LPARAM)
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+    @callback_type
+    def close_owned_window(window, _param):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        if pid.value == process.pid and user32.IsWindowVisible(window):
+            user32.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE, equivalent to closing the visible window.
+        return True
+
+    user32.EnumWindows(close_owned_window, 0)
 
 
 class LocalApi:
@@ -74,6 +97,7 @@ class LocalApi:
         self.token = token
         self.cookies = CookieJar()
         self.client = build_opener(ProxyHandler({}), HTTPCookieProcessor(self.cookies))
+        self.timeout = 5
 
     def request(self, path, method="GET", body=None, *, expect=200, token=None, key=None):
         headers = {"X-SmartRetail-Desktop-Token": self.token}
@@ -88,7 +112,7 @@ class LocalApi:
             headers["Content-Type"] = "application/json"
         request = Request(self.origin + path, data=binary, headers=headers, method=method)
         try:
-            response = self.client.open(request, timeout=5)
+            response = self.client.open(request, timeout=self.timeout)
         except HTTPError as error:
             response = error
         with response:
@@ -118,6 +142,7 @@ def packaged_backend(executable, data, mode="production"):
     env.update(APP_ENV="production", SMARTRETAIL_DESKTOP_MODE="1", SMARTRETAIL_ACTIVE_ENV=mode,
                SMARTRETAIL_DESKTOP_TOKEN=token, JWT_SECRET_KEY=secrets.token_hex(32), CORS_ORIGINS=APP_ORIGIN)
     with tempfile.TemporaryFile() as log:
+        started = time.perf_counter()
         proc = subprocess.Popen(
             [str(executable), "--host", "127.0.0.1", "--port", str(port)],
             cwd=executable.parent, env=env, stdout=log, stderr=log, creationflags=subprocess.CREATE_NO_WINDOW,
@@ -129,6 +154,8 @@ def packaged_backend(executable, data, mode="production"):
             expected = hmac.new(token.encode(), nonce.encode(), hashlib.sha256).hexdigest()
             assert hmac.compare_digest(expected, headers.get("X-SmartRetail-Desktop-Proof", ""))
             assert data_body["mode"] == "desktop"
+            api.startup_ms = (time.perf_counter() - started) * 1000
+            api.process = proc
             yield api
             api.request("/_internal/shutdown", "POST")
             assert proc.wait(timeout=12) == 0
@@ -157,12 +184,13 @@ class Cdp:
             raise RuntimeError(result["exceptionDetails"].get("text", "Chromium evaluation failed"))
         return result["result"].get("value")
 
-    def api(self, path, method="GET", payload=None):
+    def api(self, path, method="GET", payload=None, *, key=None):
         return self.eval(f"""(async () => {{
             const info = await window.smartretailDesktop.getRuntimeInfo()
             const response = await fetch(info.apiOrigin + {json.dumps(path)}, {{
                 credentials: 'include', method: {json.dumps(method)},
-                headers: {{'Content-Type': 'application/json', 'X-Requested-With': 'SmartRetail-SPA'}},
+                headers: {{'Content-Type': 'application/json', 'X-Requested-With': 'SmartRetail-SPA',
+                          ...({json.dumps({"Idempotency-Key": key} if key else {})})}},
                 body: {json.dumps(None if payload is None else json.dumps(payload))} ?? undefined,
             }})
             return {{ status: response.status, body: response.status === 204 ? null : await response.json() }}
@@ -183,6 +211,7 @@ def packaged_electron(executable, data, profile):
         return next((tab for tab in endpoint("/json/list") if tab["type"] == "page"), None)
 
     with tempfile.TemporaryFile() as log:
+        started = time.perf_counter()
         proc = subprocess.Popen(
             [str(executable), f"--user-data-dir={profile}",
              "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={port}"],
@@ -193,10 +222,14 @@ def packaged_electron(executable, data, profile):
             assert "Electron/45.6.1" in version["User-Agent"], version.get("Browser")
             webview = wait_until(page, "packaged SmartRetail window")
             with connect(webview["webSocketDebuggerUrl"], open_timeout=5, max_size=4 * 1024 * 1024) as socket_conn:
-                yield Cdp(socket_conn)
-            with connect(version["webSocketDebuggerUrl"], open_timeout=5) as devtools:
-                devtools.send('{"id":1,"method":"Browser.close"}')
-                assert proc.wait(timeout=20) == 0
+                browser = Cdp(socket_conn)
+                browser.process = proc
+                browser.started = started
+                yield browser
+            shutdown_started = time.perf_counter()
+            close_desktop_window(proc)
+            assert proc.wait(timeout=32) == 0
+            print(f"Packaged window closed in {(time.perf_counter() - shutdown_started) * 1000:.0f} ms.", flush=True)
         finally:
             clean_process(proc)
 
@@ -300,7 +333,7 @@ def main():
             assert Decimal(finance["operatingExpenses"]) == 300
             assert Decimal(finance["expectedPhysicalCash"]) == 700
             assert restore["recordCounts"]["expenses"] == restore["recordCounts"]["cash_sessions"] == 1
-        print("Compiled 0.3.0 backend passed health proof, financial posting, authenticated restore and session revocation.")
+        print("Compiled backend passed health proof, financial posting, authenticated restore and session revocation.")
 
         upgrade_data = disposable / "upgrade"
         with packaged_backend(previous, upgrade_data) as legacy:

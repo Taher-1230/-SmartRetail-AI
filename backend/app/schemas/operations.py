@@ -139,6 +139,7 @@ class FinancialReport(CamelModel):
     expected_physical_cash: Decimal | None
     journal_debits: Decimal
     journal_credits: Decimal
+    historical_sales_count: int
     unreconciled_purchases: int
     tenders: list[TenderFlow]
     expense_categories: list[ExpenseCategoryTotal]

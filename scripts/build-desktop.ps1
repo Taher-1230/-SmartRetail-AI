@@ -1,5 +1,6 @@
-$ErrorActionPreference = "Stop"
+param([string] $OutputDirectory)
 
+$ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $FrontendDir = Join-Path $RepoRoot "frontend"
 $DesktopDir = Join-Path $RepoRoot "desktop"
@@ -18,9 +19,14 @@ if ($LASTEXITCODE -ne 0) { throw "Desktop TypeScript build failed." }
 
 Write-Host "[4/4] Packaging Windows NSIS x64 installer..."
 $InstallerDir = Join-Path $DesktopDir "dist-installer"
+$PackageArgs = @()
+if ($OutputDirectory) {
+    $InstallerDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))
+    $PackageArgs = @("--", "--config.directories.output=$InstallerDir")
+}
 # Electron Builder refreshes its unpacked output and retains previous versioned installers.
 
-& npm.cmd --prefix $DesktopDir run package:win
+& npm.cmd --prefix $DesktopDir run package:win @PackageArgs
 if ($LASTEXITCODE -ne 0) { throw "electron-builder packaging failed." }
 
 $PkgJson = Get-Content (Join-Path $DesktopDir "package.json") -Raw | ConvertFrom-Json

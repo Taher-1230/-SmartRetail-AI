@@ -49,7 +49,7 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.3.0",
+    version="1.0.0-rc.1",
     docs_url="/api/docs" if settings.app_env != "production" and not settings.desktop_mode else None,
     redoc_url=None,
     openapi_url="/openapi.json" if settings.app_env != "production" and not settings.desktop_mode else None,
@@ -319,13 +319,14 @@ def health_check(
 
 
 @app.post("/_internal/shutdown", tags=["System"])
-def internal_desktop_shutdown(request: Request) -> JSONResponse:
+async def internal_desktop_shutdown(request: Request) -> JSONResponse:
     """Gracefully stop the local Uvicorn process in desktop mode (protected by desktop_token_middleware)."""
     current = get_settings()
     if not current.desktop_mode:
         return JSONResponse(status_code=404, content={"detail": "Not found", "code": "NOT_FOUND"})
 
     server = getattr(request.app.state, "uvicorn_server", None)
-    if server is not None:
-        server.should_exit = True
+    if server is None:
+        return JSONResponse(status_code=503, content={"detail": "Desktop server is unavailable", "code": "DESKTOP_SERVER_UNAVAILABLE"})
+    server.should_exit = True
     return JSONResponse(status_code=200, content={"status": "shutting_down"})

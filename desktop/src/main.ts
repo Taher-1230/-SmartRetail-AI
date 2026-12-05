@@ -192,8 +192,8 @@ app.whenReady().then(() => {
 })
 
 app.on('before-quit', (event) => {
-  if (isQuitting) return
   event.preventDefault()
+  if (isQuitting) return
   isQuitting = true
 
   void (async () => {

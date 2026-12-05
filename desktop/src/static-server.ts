@@ -40,7 +40,13 @@ export interface LoopbackStaticServer {
 }
 
 export function resolveSafeStaticAssetPath(distRoot: string, urlPathname: string): string | null {
-  const cleanPath = decodeURIComponent(urlPathname.split('?')[0] || '/')
+  let cleanPath: string
+  try {
+    cleanPath = decodeURIComponent(urlPathname.split('?')[0] || '/')
+  } catch {
+    return null
+  }
+  if (cleanPath.includes('\0')) return null
   const trimmed = cleanPath.replace(/^\/+/, '')
   const candidate = path.resolve(distRoot, trimmed || 'index.html')
   const rel = path.relative(path.resolve(distRoot), candidate)
@@ -106,7 +112,10 @@ export async function startLoopbackStaticServer(options: {
       res.end()
       return
     }
-    fs.createReadStream(fileToServe).pipe(res)
+    const stream = fs.createReadStream(fileToServe)
+    stream.on('error', () => res.destroy())
+    res.on('close', () => stream.destroy())
+    stream.pipe(res)
   })
 
   await new Promise<void>((resolve, reject) => {
@@ -128,6 +137,7 @@ export async function startLoopbackStaticServer(options: {
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve())
+        server.closeAllConnections()
       }),
   }
 }

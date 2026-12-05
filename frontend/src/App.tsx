@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { lazy, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { DesktopGate } from '@/components/desktop/DesktopGate'
@@ -7,7 +7,6 @@ import { AppProvider } from '@/context/AppContext'
 import { useApp } from '@/hooks/useApp'
 import { AppLayout } from '@/layouts/AppLayout'
 import { BackupsPage } from '@/pages/BackupsPage'
-import { BusinessInsightsPage } from '@/pages/BusinessInsightsPage'
 import { CashRegisterPage } from '@/pages/CashRegisterPage'
 import { CustomersPage } from '@/pages/CustomersPage'
 import { ExpensesPage } from '@/pages/ExpensesPage'
@@ -15,15 +14,17 @@ import { FinancialReportsPage } from '@/pages/FinancialReportsPage'
 import { InventoryPage } from '@/pages/InventoryPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { OrdersPage } from '@/pages/OrdersPage'
-import { OverviewPage } from '@/pages/OverviewPage'
-import { PointOfSalePage } from '@/pages/PointOfSalePage'
 import { ProductsPage } from '@/pages/ProductsPage'
 import { PurchasesPage } from '@/pages/PurchasesPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SupplierAccountPage } from '@/pages/SupplierAccountPage'
 import { SuppliersPage } from '@/pages/SuppliersPage'
-import { TransactionsPage } from '@/pages/TransactionsPage'
 import { UdhaarPage } from '@/pages/UdhaarPage'
+
+const BusinessInsightsPage = lazy(() => import('@/pages/BusinessInsightsPage').then((module) => ({ default: module.BusinessInsightsPage })))
+const OverviewPage = lazy(() => import('@/pages/OverviewPage').then((module) => ({ default: module.OverviewPage })))
+const PointOfSalePage = lazy(() => import('@/pages/PointOfSalePage').then((module) => ({ default: module.PointOfSalePage })))
+const TransactionsPage = lazy(() => import('@/pages/TransactionsPage').then((module) => ({ default: module.TransactionsPage })))
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isBootstrapping } = useApp()

@@ -1,6 +1,6 @@
 # SmartRetail engineering guide
 
-SmartRetail is Janta Creation's offline-first retail application. Day 5 is the Windows offline v0.2.2 baseline. Day 6 operational finance work belongs on the approved feature branch until the implementation report is reviewed. Machine learning and cloud synchronization are deferred.
+SmartRetail is Janta Creation's offline-first retail application. Day 5 is the Windows offline v0.2.2 baseline and Day 6 is the v0.3.0 finance baseline. Keep Day 7 release-candidate work on the approved feature branch while operator acceptance is pending. Machine learning and cloud synchronization are deferred.
 
 ## Repository map
 
@@ -10,7 +10,7 @@ SmartRetail is Janta Creation's offline-first retail application. Day 5 is the W
 | `backend/` | FastAPI routers, Pydantic schemas, SQLAlchemy models, and service-layer business rules. `app/database.py` owns engine selection, sessions, and write transactions. `alembic/versions/` is the versioned schema for SQLite and PostgreSQL. |
 | `desktop/` | Electron Main manages the loopback API process, local UI server, native dialogs, printing, and a typed IPC allowlist. The preload exports the bridge to the sandboxed renderer. Keep Main and renderer responsibilities separate. |
 | `scripts/` | Windows development, PyInstaller backend freezing, and Electron Builder NSIS installer packaging. |
-| `docs/` | API and schema reference, workflow guides, and verification reports. Use `docs/DAY6_TEST_REPORT.md` for current observations and remaining acceptance work. |
+| `docs/` | API and schema reference, workflow guides, and verification reports. Use `docs/DAY7_TEST_REPORT.md` and `docs/DAY7_MANUAL_ACCEPTANCE.md` for release evidence and outstanding acceptance. |
 | `ml/` | Deferred machine learning scope. Business Insights uses actual SQL data. |
 
 Web mode uses PostgreSQL via `DATABASE_URL` and psycopg. Packaged Real Store mode defaults to managed local SQLite. Desktop Demo Mode always uses a separate managed SQLite database, even when Real Store has an explicit database override. The normal roots are `%LOCALAPPDATA%\SmartRetail\app` for installed builds and `%LOCALAPPDATA%\SmartRetail\dev` for unpackaged builds. Managed Real Store data is in `data\smartretail.db` and demo data in `demo\data\smartretail_demo.db`. Database backups and staging stay within their respective environments. JWT signing keys are stored separately using Windows DPAPI.
@@ -74,6 +74,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 
 The script writes to `frontend/dist/`, `backend/dist/smartretail-backend/`, `desktop/dist/`, and `desktop/dist-installer/`. It refreshes generated bundles and retains versioned installers. The NSIS x64 installer and SHA-256 sidecar are release artifacts. Verify that the packaged resource trees exclude local configuration, logs, tests, backups, and database files. Exercise the packaged application with a fresh root or isolated Windows account. Preserve AppData on upgrade and uninstall.
 
+Use `scripts/build-desktop.ps1 -OutputDirectory <absolute ignored build directory>` when building independently of another unpacked application. Windows can lock resources while the application is open. For packaged verification use [tests/README.md](tests/README.md). For manual acceptance use the [isolated launcher](scripts/start-day7-acceptance.ps1) with the relevant SmartRetail executable and verify its printed data directory before entering fixtures.
+
 ## Coding conventions
 
 - Reuse the router, schema, model, and service structure. Enforce validation and permissions in the backend. Keep API JSON aliases and error codes compatible with existing callers.
@@ -86,6 +88,7 @@ The script writes to `frontend/dist/`, `backend/dist/smartretail-backend/`, `des
 
 - Python business calculations use `Decimal` with `ROUND_HALF_UP`. Use `q2` for paise and `q4` for weighted average unit cost. Pass exact decimal, string, or integer values to persistence boundaries. Use server-computed totals for sales, returns, discounts, GST, and stock valuation.
 - Reuse `ExactMoney` for integer paise, `ExactWacCost` for integer units of ₹0.0001, and `ExactRate` for integer basis points in SQLite. PostgreSQL stores the corresponding bounded `NUMERIC` values. For SQLite SQL aggregates, use raw integer expressions and scale the result exactly once with the helpers in `app/utils/money.py`. Preserve invoice snapshots, rounding remainders, return netting, and historical COGS.
+- Use Asia/Kolkata for business dates and UTC for stored timestamps. Select a date range with an inclusive local start and exclusive next-day boundary. Label journal-only periods and disclose historical invoice counts and unverified purchase balances on screen and in exported reports.
 - Never delete, reset, seed, migrate, or load test data into a business database. Use synthetic fixtures, temporary AppData roots, and a disposable PostgreSQL database. Confirm the target of scripts that seed data, create accounts, run migrations, or restore backups.
 - Add incremental Alembic revisions and preserve existing rows, constraints, foreign keys, counters, and idempotency keys. Check upgrades from an existing ledger and from an empty database for both supported dialects when changing shared schema.
 - Keep SQLite foreign-key checks, WAL, and the missing or corrupt ledger guard. Use the SQLite Online Backup API for a consistent snapshot. A restore must validate the staged snapshot and its environment and database identity, keep a verified pre-restore snapshot, and exclude concurrent writers before any swap. Treat backups, metadata, and recovery codes as sensitive store data.

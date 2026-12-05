@@ -72,6 +72,7 @@ export interface FinancialReport {
   expectedPhysicalCash: string | null
   journalDebits: string
   journalCredits: string
+  historicalSalesCount: number
   unreconciledPurchases: number
   tenders: Array<{ method: PaymentMethod; received: string; paid: string }>
   expenseCategories: Array<{ name: string; amount: string }>

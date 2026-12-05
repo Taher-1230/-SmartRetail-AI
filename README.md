@@ -2,6 +2,10 @@
 
 A full-stack offline-first Windows desktop and web retail management platform built for Indian retail stores, configured for **Janta Creation** (travelling bags, women's handbags, men's bags & accessories, wedding merchandise, decorative items, and festive gifts).
 
+## Day 7 Windows release candidate
+
+SmartRetail `1.0.0-rc.1` includes the Day 6 business workflows and the Day 7 corrections to reservations, exact-value display, business dates, financial reports, print formats and desktop shutdown. It uses the existing Windows application ID and workspace paths. See the [verification report](docs/DAY7_TEST_REPORT.md) for the installer and checksum, [manual acceptance](docs/DAY7_MANUAL_ACCEPTANCE.md) for an isolated workspace and expected totals, and the [deployment guide](docs/PRODUCTION_DEPLOYMENT_GUIDE.md) for the workstation sign-off.
+
 ## Monorepo Structure
 
 ```text
@@ -11,7 +15,7 @@ SmartRetail-AI/
 ├── backend/      # FastAPI + SQLAlchemy 2.x + Alembic + Offline SQLite (WAL/BEGIN IMMEDIATE) + PostgreSQL web support
 ├── scripts/      # PowerShell desktop dev/build/packaging scripts & Windows icon generator
 ├── ml/           # Demand forecasting & market basket models (Postponed until genuine shop data collection)
-├── docs/         # Architecture, Days 1–6 reports, SQLite/financial/backup/setup guides & retail SOPs
+├── docs/         # Architecture, Days 1–7 reports, SQLite/financial/backup/setup guides & retail SOPs
 ├── README.md
 └── .gitignore
 ```

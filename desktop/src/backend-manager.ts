@@ -541,25 +541,26 @@ export class BackendManager {
   }
 
   public async stop({ graceful = false } = {}): Promise<void> {
-    this.stopping = true
+    const child = this.child
     const pid = this.trackedPid
     const port = this.currentPort
-
-    if (!pid) {
+    if (!child || !pid) {
+      if (graceful) throw new Error('The local backend is no longer running. Restart SmartRetail before trying restore again.')
       this.phase = 'stopped'
       return
     }
 
-    // 1. Ask FastAPI/Uvicorn gracefully via token-authenticated internal endpoint
-    if (port) {
-      const accepted = await new Promise<boolean>((resolve) => {
+    this.stopping = true
+    const started = Date.now()
+
+    const accepted = port === null ? false : await new Promise<boolean>((resolve) => {
         const req = http.request(
           {
             hostname: '127.0.0.1',
             port,
             path: '/_internal/shutdown',
             method: 'POST',
-            timeout: 1500,
+            timeout: 3500,
             headers: {
               'X-SmartRetail-Desktop-Token': this.launchToken,
               'Content-Length': '0',
@@ -576,41 +577,51 @@ export class BackendManager {
           resolve(false)
         })
         req.end()
-      })
-      if (graceful && !accepted && this.trackedPid) {
-        this.stopping = false
-        throw new Error('The backend could not begin a graceful shutdown. Try restoring again.')
-      }
+    })
+    if (graceful && !accepted) {
+      this.stopping = false
+      this.pushLog('Backend did not acknowledge the graceful shutdown request.')
+      throw new Error('The backend could not begin a graceful shutdown. Restart SmartRetail before trying restore again.')
     }
 
-    // 2. Wait up to 2.5s for clean process exit
-    const exitedCleanly = await new Promise<boolean>((resolve) => {
-      if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null) {
-        resolve(true)
+    const outcome = await new Promise<'clean' | 'failed' | 'timeout'>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve(child.exitCode === 0 ? 'clean' : 'failed')
         return
       }
-      const timer = setTimeout(() => resolve(false), graceful ? 20_000 : 2500)
-      this.child.once('exit', () => {
+      const onExit = (code: number | null) => {
         clearTimeout(timer)
-        resolve(true)
-      })
+        resolve(code === 0 ? 'clean' : 'failed')
+      }
+      const timer = setTimeout(() => {
+        child.removeListener('exit', onExit)
+        resolve('timeout')
+      }, graceful ? 20_000 : 8_000)
+      child.once('exit', onExit)
     })
 
-    if (!exitedCleanly && graceful) {
+    this.pushLog('Backend shutdown ' + outcome + ' after ' + (Date.now() - started) + ' ms.')
+    if (outcome !== 'clean' && graceful) {
       this.stopping = false
-      throw new Error('The backend is still closing active requests. Restart SmartRetail before trying restore again.')
+      if (outcome === 'timeout') {
+        throw new Error('The backend is still closing active requests. Restart SmartRetail before trying restore again.')
+      }
+      this.phase = 'crashed'
+      this.errorMessage = 'The backend stopped unexpectedly. Restart SmartRetail before trying restore again.'
+      this.emitStatus()
+      throw new Error(this.errorMessage)
     }
 
     // Fallback strictly to the tracked PID tree for ordinary application shutdown.
-    if (!exitedCleanly && this.trackedPid) {
+    if (outcome === 'timeout' && this.trackedPid === pid) {
       if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/PID', String(this.trackedPid), '/T', '/F'], {
+        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
           shell: false,
           windowsHide: true,
         })
       } else {
         try {
-          process.kill(this.trackedPid, 'SIGKILL')
+          process.kill(pid, 'SIGKILL')
         } catch {
           // Process already exited
         }

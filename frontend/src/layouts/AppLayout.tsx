@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import { AlertCircle, ArrowRightLeft, Loader2, RefreshCw, Sparkles } from 'lucide-react'
 import { Sidebar } from '@/components/layout/Sidebar'
@@ -89,7 +89,9 @@ export function AppLayout() {
                 </Button>
               </div>
             )}
-            <Outlet />
+            <Suspense fallback={<p role="status" className="text-sm text-slate-600">Loading page…</p>}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

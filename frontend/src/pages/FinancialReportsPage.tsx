@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -17,20 +18,23 @@ function startDate(days: number) {
 export function FinancialReportsPage() {
   const [range, setRange] = useState(() => ({ start: businessToday(), end: businessToday() }))
   const [report, setReport] = useState<FinancialReport | null>(null)
-  const [error, setError] = useState('')
+  const [failedRange, setFailedRange] = useState<{ start: string; end: string; message: string } | null>(null)
+  const [exportError, setExportError] = useState('')
+  const validRange = Boolean(range.start && range.end && range.start <= range.end)
   useEffect(() => {
+    if (!validRange) return
     const request = new AbortController()
     void operationsService.report(range, request.signal).then(
-      (value) => { if (!request.signal.aborted) { setReport(value); setError('') } },
+      (value) => { if (!request.signal.aborted) { setReport(value); setFailedRange(null) } },
       (cause: unknown) => {
         if (!request.signal.aborted) {
           setReport(null)
-          setError(cause instanceof Error ? cause.message : 'Unable to load financial reports.')
+          setFailedRange({ ...range, message: cause instanceof Error ? cause.message : 'Unable to load financial reports.' })
         }
       },
     )
     return () => request.abort()
-  }, [range])
+  }, [range, validRange])
 
   const incomeRows = report ? [
     ['Net sales revenue', report.revenue], ['Cost of goods sold', report.costOfGoodsSold], ['Gross profit', report.grossProfit],
@@ -41,18 +45,28 @@ export function FinancialReportsPage() {
     ['Customer receivables', report.receivables], ['Supplier payables', report.payables], ['Refunds payable', report.refundPayable],
     ['Customer advances', report.customerAdvances], ['Inventory valuation', report.inventoryValuation],
   ] : []
-  const periodMatches = report?.start === range.start && report?.end === range.end
+  const periodMatches = validRange && report?.start === range.start && report?.end === range.end
+  const loadError = failedRange?.start === range.start && failedRange?.end === range.end ? failedRange.message : ''
+  const historicalNote = 'Journal totals exclude invoices issued before journal tracking. Earlier invoices are available in Transactions.'
+  const balanceNote = 'Outstanding balances and stock reflect the current ledger. Unverified historical purchase balances are excluded from payables.'
   function exportReport(pdf: boolean) {
     if (!report || !periodMatches) return
-    const columns = ['Measure', 'Amount (INR)']
-    const rows = [...incomeRows, ...balanceRows,
+    setExportError('')
+    const columns = ['Measure', 'Value']
+    const moneyRows = [...incomeRows, ...balanceRows,
       ...report.tenders.flatMap((row) => [[tenderNames[row.method] + ' received', row.received], [tenderNames[row.method] + ' paid', row.paid]]),
       ['Journal debits', report.journalDebits], ['Journal credits', report.journalCredits],
     ]
-    if (!pdf) downloadBusinessCsv('financial-report.csv', [columns, ...rows])
+    const rows = [...moneyRows.map(([name, value]) => [name + ' (INR)', value]),
+      ['Historical invoices excluded from period totals', report.historicalSalesCount],
+      ['Purchases awaiting payment verification', report.unreconciledPurchases],
+    ]
+    if (!pdf) downloadBusinessCsv('financial-report.csv', [
+      ['From', report.start], ['Through', report.end], ['Scope', historicalNote], ['Balances', balanceNote], columns, ...rows,
+    ])
     else void downloadBusinessPdf('financial-report.pdf', 'Financial report', [
-      report.start + ' through ' + report.end, 'Outstanding balances and stock reflect the current ledger.',
-    ], columns, rows).catch(() => setError('PDF export failed.'))
+      report.start + ' through ' + report.end, historicalNote, balanceNote,
+    ], columns, rows).catch(() => setExportError('PDF export failed.'))
   }
 
   return (
@@ -64,17 +78,23 @@ export function FinancialReportsPage() {
         <Label className="block">Through<Input type="date" required value={range.end} min={range.start} onChange={(event) => setRange({ ...range, end: event.target.value })} /></Label>
         {[[0, 'Today'], [6, '7 days'], [29, '30 days']].map(([days, label]) => <Button key={days} variant="outline" onClick={() => setRange({ start: startDate(Number(days)), end: businessToday() })}>{label}</Button>)}
       </div>
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {report && <div className="grid gap-4 lg:grid-cols-2">
+      {!validRange && <p role="alert" className="text-sm text-red-700">Choose a start and end date in chronological order.</p>}
+      {(loadError || exportError) && <p role="alert" className="text-sm text-red-700">{loadError || exportError}</p>}
+      {validRange && !periodMatches && !loadError && <p role="status" className="text-sm text-slate-600">Loading financial report…</p>}
+      {report && periodMatches && <div className="grid gap-4 lg:grid-cols-2">
         <Card className="p-4">
           <h2 className="mb-2 font-semibold">Income and expenses for the selected dates</h2>
-          <p className="mb-3 text-xs text-slate-600">Includes transactions recorded by the financial journal.</p>
+          <p className="mb-3 text-xs text-slate-600">
+            {formatIndianNumber(report.historicalSalesCount)} invoices in this period predate journal tracking and are excluded from these totals.{' '}
+            <Link to="/transactions" className="font-medium text-emerald-700 underline">Review invoices</Link>.
+          </p>
           <dl className="space-y-2">{incomeRows.map(([label, value]) => <div key={label} className="flex justify-between gap-2 text-sm"><dt>{label}</dt><dd className="font-medium">{formatINR(Number(value), true)}</dd></div>)}</dl>
         </Card>
         <Card className="p-4">
           <h2 className="mb-2 font-semibold">Current balances</h2>
           <dl className="space-y-2">{balanceRows.map(([label, value]) => <div key={label} className="flex justify-between gap-2 text-sm"><dt>{label}</dt><dd className="font-medium">{formatINR(Number(value), true)}</dd></div>)}</dl>
           <p className="mt-2 text-sm">{formatIndianNumber(report.inventoryUnits)} stock units · {formatIndianNumber(report.unreconciledPurchases)} purchases awaiting payment verification</p>
+          {report.unreconciledPurchases > 0 && <Link to="/purchases" className="text-xs font-medium text-emerald-700 underline">Review unverified purchases</Link>}
           <p className="mt-2 text-sm">{report.expectedPhysicalCash != null ? 'Current expected physical cash ' + formatINR(Number(report.expectedPhysicalCash), true) :
             report.cashTrackingEnabled ? 'There is no open cash register.' : 'Cash tracking is disabled. Physical cash reports are incomplete.'}</p>
         </Card>
@@ -94,6 +114,7 @@ export function FinancialReportsPage() {
           <ul className="space-y-2 text-sm">{report.salesSegments.map((row) => <li key={row.customerType}>
             {row.customerType === 'WHOLESALE' ? 'Wholesale' : 'Retail'} · {formatINR(Number(row.revenue), true)}
           </li>)}</ul>
+          {report.salesSegments.length === 0 && <p className="text-sm text-slate-600">No journal-recorded sales in this period.</p>}
         </Card>
         <Card className="p-4">
           <h2 className="mb-2 font-semibold">Upcoming deliveries in the next 30 days</h2>
@@ -105,10 +126,12 @@ export function FinancialReportsPage() {
         <Card className="p-4">
           <h2 className="mb-2 font-semibold">Current receivables aging</h2>
           <ul className="space-y-2 text-sm">{Object.entries(report.receivableAging).map(([label, value]) => <li key={label}>{label} · {formatINR(Number(value), true)}</li>)}</ul>
+          {Object.keys(report.receivableAging).length === 0 && <p className="text-sm text-slate-600">No recorded customer balances are due.</p>}
         </Card>
         <Card className="p-4">
           <h2 className="mb-2 font-semibold">Current payables aging</h2>
           <ul className="space-y-2 text-sm">{Object.entries(report.payableAging).map(([label, value]) => <li key={label}>{label} · {formatINR(Number(value), true)}</li>)}</ul>
+          {Object.keys(report.payableAging).length === 0 && <p className="text-sm text-slate-600">No verified supplier balances are due.</p>}
         </Card>
       </div>}
     </div>

@@ -30,10 +30,12 @@ RESERVED_STATUSES = ("CONFIRMED", "READY")
 ZERO = Decimal("0.00")
 
 
-def reserved_quantities(db: Session, product_ids: list[UUID], *, excluding: UUID | None = None) -> dict[UUID, int]:
-    if not product_ids:
+def reserved_quantities(db: Session, product_ids: list[UUID] | None = None, *, excluding: UUID | None = None) -> dict[UUID, int]:
+    if product_ids == []:
         return {}
-    conditions = [OrderItem.product_id.in_(product_ids), RetailOrder.status.in_(RESERVED_STATUSES)]
+    conditions = [RetailOrder.status.in_(RESERVED_STATUSES)]
+    if product_ids is not None:
+        conditions.append(OrderItem.product_id.in_(product_ids))
     if excluding is not None:
         conditions.append(RetailOrder.id != excluding)
     return dict(db.execute(select(OrderItem.product_id, func.sum(OrderItem.quantity)).join(

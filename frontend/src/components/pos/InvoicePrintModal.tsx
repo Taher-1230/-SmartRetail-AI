@@ -21,7 +21,6 @@ import { useToast } from '@/hooks/useToast'
 import { desktopBridge } from '@/runtime/desktopBridge'
 import type { PrinterFormat, StoreSettings, Transaction } from '@/types'
 import { formatIndianDateTime, formatINR } from '@/utils/formatters'
-import { generateInvoicePdf } from '@/utils/pdfInvoice'
 
 interface InvoicePrintModalProps {
   open: boolean
@@ -103,12 +102,13 @@ export function InvoicePrintModal({
   })
 
   const handleDownloadPdf = async () => {
-    if (!desktopBridge.isDesktop()) {
-      generateInvoicePdf(transaction, settings, format)
-      return
-    }
     setBusyAction('pdf')
     try {
+      if (!desktopBridge.isDesktop()) {
+        const { generateInvoicePdf } = await import('@/utils/pdfInvoice')
+        generateInvoicePdf(transaction, settings, format)
+        return
+      }
       const res = await desktopBridge.saveDocumentPdf(
         buildDesktopPayload(),
         `${transaction.invoiceNumber}_${format}.pdf`,
@@ -118,6 +118,8 @@ export function InvoicePrintModal({
       } else if (res?.status === 'failed') {
         showToast({ variant: 'error', title: 'PDF export failed', description: res.message })
       }
+    } catch (error) {
+      showToast({ variant: 'error', title: 'PDF export failed', description: error instanceof Error ? error.message : undefined })
     } finally {
       setBusyAction(null)
     }
@@ -282,21 +284,21 @@ export function InvoicePrintModal({
                     <p className="text-[10px] text-slate-500">
                       {item.sku}
                       {item.hsnCode ? ` · HSN ${item.hsnCode}` : ''}
-                      {format !== 'A4' ? ` · ${formatINR(item.unitPrice)} × ${item.quantity}` : ''}
-                      {item.discountAmount > 0 ? ` (-${formatINR(item.discountAmount)})` : ''}
+                      {format !== 'A4' ? ` · ${formatINR(item.unitPrice, true)} × ${item.quantity}` : ''}
+                      {item.discountAmount > 0 ? ` (-${formatINR(item.discountAmount, true)})` : ''}
                     </p>
                   </td>
                   <td className="py-1.5 text-center">{item.quantity}</td>
                   {format === 'A4' && (
-                    <td className="tabular-nums py-1.5 text-right">{formatINR(item.unitPrice)}</td>
+                    <td className="tabular-nums py-1.5 text-right">{formatINR(item.unitPrice, true)}</td>
                   )}
                   {format === 'A4' && (
                     <td className="tabular-nums py-1.5 text-right text-slate-600">
-                      {formatINR(item.taxAmount ?? 0)}
+                      {formatINR(item.taxAmount ?? 0, true)}
                     </td>
                   )}
                   <td className="tabular-nums py-1.5 text-right font-medium text-slate-900">
-                    {formatINR(item.lineTotal)}
+                    {formatINR(item.lineTotal, true)}
                   </td>
                 </tr>
               ))}
@@ -306,12 +308,12 @@ export function InvoicePrintModal({
           <div className="mt-3 space-y-1 border-t border-dashed border-slate-300 pt-3">
             <div className="flex justify-between text-slate-600">
               <span>Subtotal</span>
-              <span className="tabular-nums">{formatINR(transaction.subtotal)}</span>
+              <span className="tabular-nums">{formatINR(transaction.subtotal, true)}</span>
             </div>
             {transaction.discountTotal > 0 && (
               <div className="flex justify-between text-emerald-700">
                 <span>Discount</span>
-                <span className="tabular-nums">-{formatINR(transaction.discountTotal)}</span>
+                <span className="tabular-nums">-{formatINR(transaction.discountTotal, true)}</span>
               </div>
             )}
             {transaction.taxAmount > 0 && (
@@ -319,30 +321,30 @@ export function InvoicePrintModal({
                 {(transaction.igstAmount ?? 0) > 0 ? (
                   <div className="flex justify-between text-slate-600">
                     <span>IGST</span>
-                    <span className="tabular-nums">{formatINR(transaction.igstAmount ?? 0)}</span>
+                    <span className="tabular-nums">{formatINR(transaction.igstAmount ?? 0, true)}</span>
                   </div>
                 ) : (transaction.cgstAmount ?? 0) > 0 || (transaction.sgstAmount ?? 0) > 0 ? (
                   <>
                     <div className="flex justify-between text-slate-600">
                       <span>CGST</span>
-                      <span className="tabular-nums">{formatINR(transaction.cgstAmount ?? 0)}</span>
+                      <span className="tabular-nums">{formatINR(transaction.cgstAmount ?? 0, true)}</span>
                     </div>
                     <div className="flex justify-between text-slate-600">
                       <span>SGST</span>
-                      <span className="tabular-nums">{formatINR(transaction.sgstAmount ?? 0)}</span>
+                      <span className="tabular-nums">{formatINR(transaction.sgstAmount ?? 0, true)}</span>
                     </div>
                   </>
                 ) : (
                   <div className="flex justify-between text-slate-600">
                     <span>Tax / GST</span>
-                    <span className="tabular-nums">{formatINR(transaction.taxAmount)}</span>
+                    <span className="tabular-nums">{formatINR(transaction.taxAmount, true)}</span>
                   </div>
                 )}
               </>
             )}
             <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-bold text-slate-900">
               <span>Grand Total</span>
-              <span className="tabular-nums">{formatINR(transaction.totalAmount)}</span>
+              <span className="tabular-nums">{formatINR(transaction.totalAmount, true)}</span>
             </div>
             {transaction.initialPayments?.map((tender) => <div key={tender.method} className="flex justify-between">
               <span>{tender.method === 'BankTransfer' ? 'Bank transfer' : tender.method}</span>
@@ -362,12 +364,12 @@ export function InvoicePrintModal({
                 <div className="space-y-0.5 pt-1 text-[11px] text-slate-600">
                   <div className="flex justify-between">
                     <span>Cash Tendered</span>
-                    <span className="tabular-nums">{formatINR(transaction.cashReceived)}</span>
+                    <span className="tabular-nums">{formatINR(transaction.cashReceived, true)}</span>
                   </div>
                   <div className="flex justify-between font-medium text-slate-800">
                     <span>Change Returned</span>
                     <span className="tabular-nums">
-                      {formatINR(transaction.changeReturned ?? 0)}
+                      {formatINR(transaction.changeReturned ?? 0, true)}
                     </span>
                   </div>
                 </div>

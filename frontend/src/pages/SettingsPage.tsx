@@ -646,7 +646,7 @@ export function SettingsPage() {
                 <div>
                   <CardTitle>Staff & Cashier Accounts</CardTitle>
                   <CardDescription>
-                    Create staff accounts directly in PostgreSQL with Argon2 password hashing.
+                    Create staff accounts for this workspace. Passwords are stored as Argon2 hashes.
                   </CardDescription>
                 </div>
                 <Badge variant="secondary" className="gap-1">

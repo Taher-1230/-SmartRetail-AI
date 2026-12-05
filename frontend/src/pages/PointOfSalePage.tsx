@@ -586,7 +586,7 @@ export function PointOfSalePage() {
 
                     <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
                       <span className="tabular-nums text-sm font-bold text-slate-900">
-                        {formatINR(product.sellingPrice)}
+                        {formatINR(product.sellingPrice, true)}
                       </span>
                       <span className="tabular-nums text-[11px] font-medium text-slate-500">
                         {sellable(product) === product.stockQuantity ? `${product.stockQuantity} in stock` : `${sellable(product)} available · ${product.stockQuantity} physical`}
@@ -635,11 +635,10 @@ export function PointOfSalePage() {
                 </div>
               ) : (
                 <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
-                  {displayedCart.map((item) => {
+                  {displayedCart.map((item, index) => {
                     const liveProd = products.find((p) => p.id === item.product.id)
                     const maxStock = sellable(liveProd ?? item.product)
-                    const gross = item.product.sellingPrice * item.quantity
-                    const disc = Math.round((gross * item.discountPercent) / 100)
+                    const { grossLine, itemDiscount } = localTotals.lines[index]
                     return (
                       <div
                         key={item.product.id}
@@ -647,12 +646,12 @@ export function PointOfSalePage() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="truncate font-semibold text-slate-900">
+                            <p className="break-words font-semibold text-slate-900">
                               {item.product.name}
                             </p>
                             <p className="tabular-nums text-[11px] text-slate-500">
-                              {formatINR(item.product.sellingPrice)} × {item.quantity} ={' '}
-                              <strong className="text-slate-800">{formatINR(gross - disc)}</strong>
+                              {formatINR(item.product.sellingPrice, true)} × {item.quantity} ={' '}
+                              <strong className="text-slate-800">{formatINR(grossLine - itemDiscount, true)}</strong>
                             </p>
                           </div>
                           <button
@@ -910,7 +909,7 @@ export function PointOfSalePage() {
                       <span
                         className={`tabular-nums text-sm font-bold ${cashShortfall ? 'text-red-600' : 'text-[#059669]'}`}
                       >
-                        {cashShortfall ? 'Insufficient Cash' : formatINR(changeDue)}
+                        {cashShortfall ? 'Insufficient Cash' : formatINR(changeDue, true)}
                       </span>
                     </div>
                   </div>
@@ -935,28 +934,28 @@ export function PointOfSalePage() {
               <div className="space-y-1.5 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
                 <div className="flex justify-between text-slate-600">
                   <span>Subtotal</span>
-                  <span className="tabular-nums">{formatINR(totals.subtotal)}</span>
+                  <span className="tabular-nums">{formatINR(totals.subtotal, true)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-700">
                   <span>Discounts</span>
-                  <span className="tabular-nums">-{formatINR(totals.discountTotal)}</span>
+                  <span className="tabular-nums">-{formatINR(totals.discountTotal, true)}</span>
                 </div>
                 {settings.isGstRegistered ? (
                   <>
                     <div className="flex justify-between text-slate-600">
                       <span>Taxable Revenue</span>
-                      <span className="tabular-nums">{formatINR(totals.taxableAmount)}</span>
+                      <span className="tabular-nums">{formatINR(totals.taxableAmount, true)}</span>
                     </div>
                     {taxSupplyType === 'INTER_STATE' ? (
                       <div className="flex justify-between text-slate-600">
                         <span>IGST</span>
-                        <span className="tabular-nums">{formatINR(totals.igstAmount)}</span>
+                        <span className="tabular-nums">{formatINR(totals.igstAmount, true)}</span>
                       </div>
                     ) : (
                       <div className="flex justify-between text-slate-600">
                         <span>CGST + SGST</span>
                         <span className="tabular-nums">
-                          {formatINR(totals.cgstAmount)} + {formatINR(totals.sgstAmount)}
+                          {formatINR(totals.cgstAmount, true)} + {formatINR(totals.sgstAmount, true)}
                         </span>
                       </div>
                     )}
@@ -964,12 +963,12 @@ export function PointOfSalePage() {
                 ) : (
                   <div className="flex justify-between text-slate-500">
                     <span>Tax (Store GST Unregistered)</span>
-                    <span className="tabular-nums">{formatINR(0)}</span>
+                    <span className="tabular-nums">{formatINR(0, true)}</span>
                   </div>
                 )}
                 <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold text-slate-900">
                   <span>Grand Total</span>
-                  <span className="tabular-nums">{formatINR(totals.grandTotal)}</span>
+                  <span className="tabular-nums">{formatINR(totals.grandTotal, true)}</span>
                 </div>
               </div>
 
@@ -993,7 +992,7 @@ export function PointOfSalePage() {
                     Processing Checkout...
                   </>
                 ) : (
-                  `Complete Checkout (F9) · ${formatINR(totals.grandTotal)}`
+                  `Complete Checkout (F9) · ${formatINR(totals.grandTotal, true)}`
                 )}
               </Button>
             </CardContent>
@@ -1022,7 +1021,7 @@ export function PointOfSalePage() {
         onOpenChange={setCheckoutConfirmOpen}
         title="Confirm & Record Checkout?"
         description={`Confirm ${settings.isGstRegistered ? 'Tax Invoice' : 'Ordinary Retail Bill'} for ${formatINR(totals.grandTotal, true)}?`}
-        confirmLabel={`Confirm ${formatINR(totals.grandTotal)}`}
+        confirmLabel={`Confirm ${formatINR(totals.grandTotal, true)}`}
         variant="default"
         onConfirm={() => void executeCheckout()}
       />

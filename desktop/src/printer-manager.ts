@@ -89,6 +89,28 @@ export const PrintJobOptionsSchema = z.object({
 export type PrintPayload = z.infer<typeof PrintPayloadSchema>
 export type PrintJobOptions = z.infer<typeof PrintJobOptionsSchema>
 
+function pageDimensions(payload: PrintPayload): 'A4' | { width: number; height: number } {
+  if (payload.kind === 'invoice') {
+    if (payload.format === 'A4') return 'A4'
+    return { width: payload.format === '58MM' ? 58 : 80, height: 220 }
+  }
+  if (payload.size === 'A4') return 'A4'
+  return { width: payload.size === '40x25' ? 40 : 50, height: 25 }
+}
+
+export function pdfPageOptions(payload: PrintPayload): Electron.PrintToPDFOptions {
+  const dimensions = pageDimensions(payload)
+  return {
+    printBackground: true,
+    preferCSSPageSize: true,
+    margins: { top: 0, bottom: 0, left: 0, right: 0 },
+    pageSize: dimensions === 'A4' ? dimensions : {
+      width: dimensions.width / 25.4,
+      height: dimensions.height / 25.4,
+    },
+  }
+}
+
 export function escapeHtml(raw: string): string {
   return raw
     .replaceAll('&', '&amp;')
@@ -105,6 +127,8 @@ function formatMoney(val: number): string {
 export function buildIsolatedPrintHtml(payload: PrintPayload): string {
   const cspMeta =
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;" />'
+  const dimensions = pageDimensions(payload)
+  const pageCss = dimensions === 'A4' ? 'A4' : dimensions.width + 'mm ' + dimensions.height + 'mm'
 
   if (payload.kind === 'invoice') {
     const isThermal = payload.format !== 'A4'
@@ -138,13 +162,14 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
   ${cspMeta}
   <title>${escapeHtml(payload.invoiceNumber)}</title>
   <style>
-    @page { margin: ${isThermal ? '2mm' : '10mm'}; }
+    @page { size: ${pageCss}; margin: ${isThermal ? '2mm' : '10mm'}; }
     body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #0f172a; font-size: ${fontCss}; }
     .sheet { width: ${widthCss}; margin: 0 auto; }
-    .center { text-align: center; }
+    .center { text-align: center; overflow-wrap: anywhere; }
     .divider { border-top: 1px dashed #94a3b8; margin: 6px 0; }
     table { width: 100%; border-collapse: collapse; }
-    .row { display: flex; justify-content: space-between; margin: 2px 0; }
+    .row { display: flex; justify-content: space-between; gap: 1mm; margin: 2px 0; }
+    .row span:last-child { overflow-wrap: anywhere; text-align: right; }
     .bold { font-weight: 700; }
   </style>
 </head>
@@ -195,9 +220,9 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
   const isA4 = payload.size === 'A4'
   const cellCss =
     payload.size === '40x25'
-      ? 'width:40mm; height:25mm; padding:1.5mm;'
+      ? 'width:100%; height:24.5mm; padding:1.3mm;'
       : payload.size === '50x25'
-        ? 'width:50mm; height:25mm; padding:2mm;'
+        ? 'width:100%; height:24.5mm; padding:1.5mm;'
         : 'width:60mm; min-height:28mm; padding:2.5mm;'
 
   const cardsHtml = payload.items
@@ -223,10 +248,11 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
   ${cspMeta}
   <title>Barcode Labels</title>
   <style>
-    @page { margin: ${isA4 ? '8mm' : '1mm'}; }
+    @page { size: ${pageCss}; margin: ${isA4 ? '8mm' : '0'}; }
     body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; color: #0f172a; }
-    .grid { display: flex; flex-wrap: wrap; gap: ${isA4 ? '4mm' : '1mm'}; }
+    .grid { ${isA4 ? 'display:flex; flex-wrap:wrap; gap:4mm;' : ''} }
     .label { box-sizing: border-box; ${cellCss} border: 0.2mm solid #cbd5e1; page-break-inside: avoid; display: flex; flex-direction: column; justify-content: space-between; }
+    ${isA4 ? '' : '.label:not(:last-child) { break-after: page; }'}
   </style>
 </head>
 <body><div class="grid">${cardsHtml}</div></body>
@@ -287,6 +313,7 @@ export async function printIsolatedPayload(
 
   const html = buildIsolatedPrintHtml(payload)
   const printWin = await createIsolatedPrintWindow(html)
+  const dimensions = pageDimensions(payload)
 
   try {
     return await new Promise((resolve) => {
@@ -296,6 +323,10 @@ export async function printIsolatedPayload(
           printBackground: true,
           deviceName: targetPrinter,
           copies: options.copies ?? 1,
+          pageSize: dimensions === 'A4' ? dimensions : {
+            width: dimensions.width * 1000,
+            height: dimensions.height * 1000,
+          },
         },
         (success, failureReason) => {
           if (success) {
@@ -347,16 +378,7 @@ export async function saveIsolatedPdf(
   const html = buildIsolatedPrintHtml(payload)
   const printWin = await createIsolatedPrintWindow(html)
   try {
-    const pageSize: 'A4' | { width: number; height: number } =
-      payload.kind === 'invoice' && payload.format === 'A4'
-        ? 'A4'
-        : payload.kind === 'barcode' && payload.size === 'A4'
-          ? 'A4'
-          : { width: 3.15, height: 8.5 } // ~80mm roll width in inches
-    const pdfBuf = await printWin.webContents.printToPDF({
-      printBackground: true,
-      pageSize,
-    })
+    const pdfBuf = await printWin.webContents.printToPDF(pdfPageOptions(payload))
     fs.writeFileSync(saveRes.filePath, pdfBuf)
     return { status: 'saved', filePath: saveRes.filePath, message: 'PDF saved.' }
   } catch (err) {
