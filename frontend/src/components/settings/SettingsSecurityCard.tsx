@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Copy, KeyRound, Loader2, Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -7,6 +7,7 @@ import { useToast } from '@/hooks/useToast'
 import { useDesktopEnvironment } from '@/runtime/desktopEnvironmentContext'
 import { ApiClientError } from '@/services/apiClient'
 import { authService } from '@/services/authService'
+import { copyTextSafely, selectElementText } from '@/utils/clipboard'
 
 interface SettingsSecurityCardProps {
   userEmail: string
@@ -29,6 +30,8 @@ export function SettingsSecurityCard({ userEmail, isAdmin }: SettingsSecurityCar
   const [rotatingCode, setRotatingCode] = useState(false)
   const [rotError, setRotError] = useState('')
   const [newRecoveryCode, setNewRecoveryCode] = useState('')
+  const [copyFallbackHint, setCopyFallbackHint] = useState('')
+  const recoveryCodeRef = useRef<HTMLElement | null>(null)
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -187,21 +190,38 @@ export function SettingsSecurityCard({ userEmail, isAdmin }: SettingsSecurityCar
                   New Single-Use Recovery Code (shown once):
                 </p>
                 <div className="flex items-center justify-between gap-2 rounded border border-amber-300 bg-white px-2.5 py-1.5">
-                  <code className="select-all font-mono text-sm font-bold text-slate-900">
+                  <code ref={recoveryCodeRef} className="select-all font-mono text-sm font-bold text-slate-900">
                     {newRecoveryCode}
                   </code>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(newRecoveryCode)
-                      showToast({ variant: 'success', title: 'Recovery code copied' })
+                    aria-label="Copy new recovery code"
+                    onClick={async () => {
+                      setCopyFallbackHint('')
+                      const copied = await copyTextSafely(newRecoveryCode)
+                      if (copied) {
+                        showToast({ variant: 'success', title: 'Recovery code copied' })
+                      } else {
+                        selectElementText(recoveryCodeRef.current)
+                        setCopyFallbackHint('Automatic copy failed — press Ctrl+C or write down the highlighted code.')
+                        showToast({
+                          variant: 'error',
+                          title: 'Copy failed — manual backup required',
+                          description: 'Select the highlighted recovery code and press Ctrl+C.',
+                        })
+                      }
                     }}
                   >
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
                 </div>
+                {copyFallbackHint && (
+                  <p role="alert" className="text-[11px] font-medium text-red-700">
+                    {copyFallbackHint}
+                  </p>
+                )}
               </div>
             )}
           </div>

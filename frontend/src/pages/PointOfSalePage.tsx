@@ -241,6 +241,12 @@ export function PointOfSalePage() {
     resetIdempotencyKey()
     if (nextQty <= 0) {
       setCart((prev) => prev.filter((item) => item.product.id !== productId))
+      setOverrides((prev) => {
+        if (!(productId in prev)) return prev
+        const next = { ...prev }
+        delete next[productId]
+        return next
+      })
       return
     }
     const liveProduct = products.find((p) => p.id === productId)
@@ -650,7 +656,7 @@ export function PointOfSalePage() {
                               {item.product.name}
                             </p>
                             <p className="tabular-nums text-[11px] text-slate-500">
-                              {formatINR(item.product.sellingPrice, true)} × {item.quantity} ={' '}
+                              Unit {formatINR(item.product.sellingPrice, true)} × {item.quantity} = Line{' '}
                               <strong className="text-slate-800">{formatINR(grossLine - itemDiscount, true)}</strong>
                             </p>
                           </div>
@@ -829,12 +835,38 @@ export function PointOfSalePage() {
                   setPricingOpen((value) => !value)
                 }}>{pricingOpen ? 'Use catalogue pricing' : 'Price overrides and approvals'}</Button>}
                 {pricingOpen && isAdmin && <div className="grid gap-2 rounded border p-3 sm:grid-cols-2">
-                  {cart.map((item) => <Label key={item.product.id} className="block">{item.product.name} unit price (₹)
-                    <Input type="number" min="0.01" step="0.01" value={overrides[item.product.id] ?? ''} onChange={(event) => {
-                      resetIdempotencyKey()
-                      setOverrides({ ...overrides, [item.product.id]: event.target.value })
-                    }} />
-                  </Label>)}
+                  {cart.map((item) => {
+                    const catalogItem = products.find((candidate) => candidate.id === item.product.id) ?? item.product
+                    const rawOverride = overrides[item.product.id] ?? ''
+                    const parsedOverride = rawOverride.trim() ? Number(rawOverride) : null
+                    const effectiveUnit = parsedOverride !== null && Number.isFinite(parsedOverride) && parsedOverride > 0
+                      ? parsedOverride
+                      : catalogItem.sellingPrice
+                    const highOverride =
+                      parsedOverride !== null &&
+                      Number.isFinite(parsedOverride) &&
+                      parsedOverride > catalogItem.sellingPrice * 2
+                    return (
+                      <div key={item.product.id} className="space-y-1">
+                        <Label className="block">
+                          {item.product.name} per-unit price (₹)
+                          <Input type="number" min="0.01" step="0.01" value={rawOverride} onChange={(event) => {
+                            resetIdempotencyKey()
+                            setOverrides({ ...overrides, [item.product.id]: event.target.value })
+                          }} />
+                        </Label>
+                        <p className="tabular-nums text-[11px] text-slate-600">
+                          Catalog unit {formatINR(catalogItem.sellingPrice, true)} · Line ({item.quantity} × {formatINR(effectiveUnit, true)}) ={' '}
+                          <strong>{formatINR(effectiveUnit * item.quantity, true)}</strong>
+                        </p>
+                        {highOverride && (
+                          <p role="status" className="text-[11px] font-medium text-amber-800">
+                            Entered per-unit price is over 2× catalog price; verify you did not enter a multi-unit line total.
+                          </p>
+                        )}
+                      </div>
+                    )
+                  })}
                   <Label className="block sm:col-span-2">Price approval reason<Input maxLength={500} value={priceReason} onChange={(event) => { resetIdempotencyKey(); setPriceReason(event.target.value) }} /></Label>
                 </div>}
                 {serverPrice && <p className="text-xs text-slate-600">{serverPrice.lines.filter((line) => line.source !== 'RETAIL').length} lines with special pricing</p>}
@@ -1011,6 +1043,9 @@ export function PointOfSalePage() {
           setExtraDiscount('0')
           setCashReceivedInput('')
           setTenderAmounts({})
+          setPricingOpen(false)
+          setPriceReason('')
+          setOverrides({})
           resetIdempotencyKey()
           setClearCartOpen(false)
         }}

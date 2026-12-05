@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { BackupAdministratorFields } from "@/components/desktop/BackupAdministratorFields"
 import {
   AlertTriangle,
@@ -33,6 +33,7 @@ import {
   type DesktopExternalBackupPickResult,
 } from '@/runtime/desktopBridge'
 import { setupService } from '@/services/setupService'
+import { copyTextSafely, selectElementText } from '@/utils/clipboard'
 import { ApiClientError } from '@/services/apiClient'
 import type { BarcodeLabelSize, PrinterFormat } from '@/types'
 
@@ -81,6 +82,8 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
   const [recoveryCode, setRecoveryCode] = useState('')
   const [recoveryWarning, setRecoveryWarning] = useState('')
   const [ackSavedCode, setAckSavedCode] = useState(false)
+  const [copyStatusMessage, setCopyStatusMessage] = useState('')
+  const recoveryCodeRef = useRef<HTMLElement | null>(null)
 
   // Optional Restore-From-Backup path during initial onboarding (new PC migration)
   const [pickedBackup, setPickedBackup] = useState<DesktopExternalBackupPickResult | null>(null)
@@ -245,12 +248,19 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
   }
 
   const handleCopyRecovery = async () => {
-    try {
-      await navigator.clipboard.writeText(recoveryCode)
+    setCopyStatusMessage('')
+    const copied = await copyTextSafely(recoveryCode)
+    if (copied) {
       showToast({ variant: 'success', title: 'Recovery code copied to clipboard' })
-    } catch {
-      showToast({ variant: 'error', title: 'Copy failed — please write down the code manually' })
+      return
     }
+    selectElementText(recoveryCodeRef.current)
+    setCopyStatusMessage('Automatic clipboard copy failed. The recovery code is selected above — press Ctrl+C or write it down carefully.')
+    showToast({
+      variant: 'error',
+      title: 'Copy failed — manual backup required',
+      description: 'Select the highlighted recovery code and press Ctrl+C, or write it down on paper.',
+    })
   }
 
   return (
@@ -808,14 +818,19 @@ export function SetupWizardScreen({ onComplete, onSwitchToDemo }: SetupWizardScr
                     'Write this code down in a safe place outside this computer. It is shown only once and allows offline administrator password reset if needed.'}
                 </p>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-white px-4 py-3">
-                  <code className="select-all font-mono text-base font-bold tracking-wider text-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-300 bg-white px-4 py-3">
+                  <code ref={recoveryCodeRef} className="select-all font-mono text-base font-bold tracking-wider text-slate-900">
                     {recoveryCode}
                   </code>
                   <Button type="button" size="sm" variant="outline" onClick={() => void handleCopyRecovery()}>
                     <Copy className="h-3.5 w-3.5" /> Copy Code
                   </Button>
                 </div>
+                {copyStatusMessage && (
+                  <p role="alert" className="text-xs font-medium text-red-700">
+                    {copyStatusMessage}
+                  </p>
+                )}
 
                 <label className="flex items-start gap-2.5 pt-1 text-xs font-medium text-slate-800 cursor-pointer">
                   <input

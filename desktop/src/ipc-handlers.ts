@@ -1,4 +1,4 @@
-import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, session } from 'electron'
+import { app, type BrowserWindow, clipboard, dialog, ipcMain, type IpcMainInvokeEvent, session } from 'electron'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -27,6 +27,7 @@ export const ALLOWED_IPC_CHANNELS = [
   'desktop:updatePrinterPreferences',
   'desktop:printDocument',
   'desktop:saveDocumentPdf',
+  'desktop:copyText',
 ] as const
 
 export type AllowedIpcChannel = (typeof ALLOWED_IPC_CHANNELS)[number]
@@ -39,6 +40,10 @@ const PrinterPrefsUpdateSchema = z.object({
 const SavePdfArgsSchema = z.object({
   payload: z.unknown(),
   filename: z.string().min(1).max(120),
+})
+
+const CopyTextArgsSchema = z.object({
+  text: z.string().min(1).max(256),
 })
 
 const PrintDocArgsSchema = z.object({
@@ -383,5 +388,16 @@ export function registerDesktopIpcHandlers(deps: {
     }
     const args = SavePdfArgsSchema.parse(rawArgs)
     return saveIsolatedPdf(win, args.payload, args.filename, appPaths.exports)
+  })
+
+  ipcMain.handle('desktop:copyText', async (event, rawArgs: unknown) => {
+    assertTrustedIpcSender(event, expectedUiOrigin)
+    const parsed = CopyTextArgsSchema.parse(rawArgs)
+    try {
+      await clipboard.writeText(parsed.text)
+      return { ok: (await clipboard.readText()) === parsed.text }
+    } catch {
+      return { ok: false }
+    }
   })
 }

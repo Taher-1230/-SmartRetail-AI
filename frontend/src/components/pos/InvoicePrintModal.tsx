@@ -20,6 +20,7 @@ import {
 import { useToast } from '@/hooks/useToast'
 import { desktopBridge } from '@/runtime/desktopBridge'
 import type { PrinterFormat, StoreSettings, Transaction } from '@/types'
+import { buildInvoiceDesktopPayload } from '@/utils/desktopDocumentPayload'
 import { formatIndianDateTime, formatINR } from '@/utils/formatters'
 
 interface InvoicePrintModalProps {
@@ -60,46 +61,7 @@ export function InvoicePrintModal({
   const footerText = isLegacy ? '' : (transaction.invoiceFooterSnapshot ?? '')
   const policyText = isLegacy ? '' : (transaction.returnPolicySnapshot ?? '')
 
-  const buildDesktopPayload = () => ({
-    kind: 'invoice' as const,
-    format,
-    invoiceNumber: transaction.invoiceNumber,
-    createdAt: formatIndianDateTime(transaction.createdAt),
-    billType: transaction.billType,
-    storeName: storeTitle,
-    storeAddress,
-    storePhone,
-    storeGstin,
-    customerName: transaction.customerName,
-    customerPhone: transaction.customerPhone ?? '',
-    paymentMethod: transaction.paymentMethod === 'BankTransfer' ? 'Bank transfer' : transaction.paymentMethod,
-    balanceDue: transaction.settlement?.outstanding == null ? undefined : Number(transaction.settlement.outstanding),
-    advanceApplied: transaction.advanceApplied == null ? undefined : Number(transaction.advanceApplied),
-    paymentDueDate: transaction.settlement?.dueDate || undefined,
-    tenderDetails: transaction.initialPayments?.map((tender) => ({
-      method: tender.method === 'BankTransfer' ? 'Bank transfer' : tender.method, amount: Number(tender.amount),
-    })),
-    customerAddress: transaction.customerAddressSnapshot || undefined,
-    customerGstin: transaction.customerGstinSnapshot || undefined,
-    subtotal: transaction.subtotal,
-    discountTotal: transaction.discountTotal,
-    taxAmount: transaction.taxAmount,
-    cgstAmount: transaction.cgstAmount ?? 0,
-    sgstAmount: transaction.sgstAmount ?? 0,
-    igstAmount: transaction.igstAmount ?? 0,
-    totalAmount: transaction.totalAmount,
-    footerText,
-    returnPolicy: policyText,
-    items: transaction.items.map((item) => ({
-      name: item.productName,
-      sku: item.sku,
-      hsnCode: item.hsnCode ?? null,
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      taxRate: item.taxRate ?? null,
-      lineTotal: item.lineTotal,
-    })),
-  })
+  const buildDesktopPayload = () => buildInvoiceDesktopPayload(transaction, settings, format)
 
   const handleDownloadPdf = async () => {
     setBusyAction('pdf')
@@ -146,6 +108,12 @@ export function InvoicePrintModal({
       } else if (res?.status === 'failed') {
         showToast({ variant: 'error', title: 'Print failed', description: res.message })
       }
+    } catch (error) {
+      showToast({
+        variant: 'error',
+        title: 'Print failed',
+        description: error instanceof Error ? error.message : 'Could not submit print job.',
+      })
     } finally {
       setBusyAction(null)
     }

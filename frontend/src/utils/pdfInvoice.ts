@@ -158,12 +158,12 @@ export function buildInvoicePdf(
     doc.text(wrappedName, margin, y)
     if (format === 'A4') {
       doc.text(String(item.quantity), margin + 102, y, { align: 'right' })
-      doc.text(formatPdfMoney(item.unitPrice), margin + 128, y, { align: 'right' })
-      doc.text(formatPdfMoney(item.taxAmount ?? 0), margin + 152, y, { align: 'right' })
-      doc.text(formatPdfMoney(item.lineTotal), pageWidthMm - margin, y, { align: 'right' })
+      doc.text(formatPdfMoney(Number(item.unitPrice)), margin + 128, y, { align: 'right' })
+      doc.text(formatPdfMoney(Number(item.taxAmount ?? 0)), margin + 152, y, { align: 'right' })
+      doc.text(formatPdfMoney(Number(item.lineTotal)), pageWidthMm - margin, y, { align: 'right' })
     } else {
       doc.text(String(item.quantity), pageWidthMm - margin - 22, y, { align: 'right' })
-      doc.text(formatPdfMoney(item.lineTotal), pageWidthMm - margin, y, { align: 'right' })
+      doc.text(formatPdfMoney(Number(item.lineTotal)), pageWidthMm - margin, y, { align: 'right' })
     }
     y += rowHeight
   }
@@ -174,18 +174,26 @@ export function buildInvoicePdf(
 
   // Totals
   doc.setFontSize(format === 'A4' ? 9 : 7.2)
-  const summaryRows: Array<[string, string]> = [['Subtotal', formatPdfMoney(txn.subtotal)]]
-  if (txn.discountTotal > 0) {
-    summaryRows.push(['Discount', `-${formatPdfMoney(txn.discountTotal)}`])
+  const subtotalNum = Number(txn.subtotal)
+  const discountNum = Number(txn.discountTotal)
+  const taxNum = Number(txn.taxAmount)
+  const igstNum = Number(txn.igstAmount ?? 0)
+  const cgstNum = Number(txn.cgstAmount ?? 0)
+  const sgstNum = Number(txn.sgstAmount ?? 0)
+  const totalNum = Number(txn.totalAmount)
+
+  const summaryRows: Array<[string, string]> = [['Subtotal', formatPdfMoney(subtotalNum)]]
+  if (discountNum > 0) {
+    summaryRows.push(['Discount', `-${formatPdfMoney(discountNum)}`])
   }
-  if (txn.taxAmount > 0) {
-    if ((txn.igstAmount ?? 0) > 0) {
-      summaryRows.push(['IGST', formatPdfMoney(txn.igstAmount ?? 0)])
-    } else if ((txn.cgstAmount ?? 0) > 0 || (txn.sgstAmount ?? 0) > 0) {
-      summaryRows.push(['CGST', formatPdfMoney(txn.cgstAmount ?? 0)])
-      summaryRows.push(['SGST', formatPdfMoney(txn.sgstAmount ?? 0)])
+  if (taxNum > 0) {
+    if (igstNum > 0) {
+      summaryRows.push(['IGST', formatPdfMoney(igstNum)])
+    } else if (cgstNum > 0 || sgstNum > 0) {
+      summaryRows.push(['CGST', formatPdfMoney(cgstNum)])
+      summaryRows.push(['SGST', formatPdfMoney(sgstNum)])
     } else {
-      summaryRows.push(['Tax / GST', formatPdfMoney(txn.taxAmount)])
+      summaryRows.push(['Tax / GST', formatPdfMoney(taxNum)])
     }
   }
 
@@ -198,17 +206,17 @@ export function buildInvoicePdf(
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(format === 'A4' ? 11 : 8.5)
   doc.text('Grand Total', margin, y + 1)
-  doc.text(formatPdfMoney(txn.totalAmount), pageWidthMm - margin, y + 1, { align: 'right' })
+  doc.text(formatPdfMoney(totalNum), pageWidthMm - margin, y + 1, { align: 'right' })
   y += format === 'A4' ? 6 : 5
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(format === 'A4' ? 8.5 : 6.8)
   if (txn.paymentMethod === 'Cash' && txn.cashReceived !== null && txn.cashReceived !== undefined) {
     doc.text('Cash Tendered', margin, y)
-    doc.text(formatPdfMoney(txn.cashReceived), pageWidthMm - margin, y, { align: 'right' })
+    doc.text(formatPdfMoney(Number(txn.cashReceived)), pageWidthMm - margin, y, { align: 'right' })
     y += 3.8
     doc.text('Change Returned', margin, y)
-    doc.text(formatPdfMoney(txn.changeReturned ?? 0), pageWidthMm - margin, y, { align: 'right' })
+    doc.text(formatPdfMoney(Number(txn.changeReturned ?? 0)), pageWidthMm - margin, y, { align: 'right' })
     y += 4.2
   }
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useDesktopEnvironment } from '@/runtime/desktopEnvironmentContext'
 import {
   AlertCircle,
   AlertTriangle,
@@ -66,7 +67,13 @@ function truncateLabel(value: string, max = 18): string {
 
 export function OverviewPage() {
   const { user, settings, products, transactions } = useApp()
+  const { isDesktop: isDesktopEnv, activeEnvironment } = useDesktopEnvironment()
   const isAdmin = user?.role === 'admin'
+  const analyticsSource = isDesktopEnv
+    ? activeEnvironment === 'demo'
+      ? 'Isolated Demo SQLite'
+      : 'Local SQLite (Real Store)'
+    : 'PostgreSQL'
   const [range, setRange] = useState<DateRangePreset>('30d')
   const [excludeDemo, setExcludeDemo] = useState(false)
   const [kpis, setKpis] = useState<DashboardMetrics>(EMPTY_METRICS)
@@ -134,7 +141,7 @@ export function OverviewPage() {
     <div className="space-y-6">
       <PageHeader
         title="Business Overview"
-        description={`${settings.storeName} · Live analytics computed from PostgreSQL (${RANGE_LABELS[range]}${excludeDemo ? ' · Actual Business Only' : ''}).`}
+        description={`${settings.storeName} · Live analytics computed from ${analyticsSource} (${RANGE_LABELS[range]}${excludeDemo ? ' · Actual Business Only' : ''}).`}
         actions={
           <div className="flex flex-wrap items-center gap-3">
             {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
@@ -175,7 +182,7 @@ export function OverviewPage() {
         <KpiCard
           title="Net Revenue (Excl. Tax)"
           value={formatINR(kpis.totalRevenue)}
-          subtitle={`Tax collected ${formatINR(kpis.taxCollected ?? 0)} · Avg ${formatINR(kpis.averageOrderValue)}`}
+          subtitle={`Tax collected ${formatINR(kpis.taxCollected ?? 0)} · Avg gross bill (excl. tax) ${formatINR(kpis.averageOrderValue)}`}
           icon={IndianRupee}
           tone="emerald"
         />
@@ -241,9 +248,15 @@ export function OverviewPage() {
                     width={54}
                   />
                   <Tooltip
-                    formatter={(value: unknown, name: unknown) => [
+                    formatter={(
+                      value: unknown,
+                      name: unknown,
+                      item?: { dataKey?: string | number | ((obj: unknown) => unknown) },
+                    ) => [
                       formatINR(Number(value ?? 0)),
-                      name === 'revenue' ? 'Revenue' : 'Gross Profit',
+                      item?.dataKey === 'revenue' || name === 'Revenue' || name === 'revenue'
+                        ? 'Revenue'
+                        : 'Gross Profit',
                     ]}
                     contentStyle={{
                       borderRadius: '6px',

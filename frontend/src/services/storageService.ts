@@ -4,7 +4,7 @@ const UI_PREFS_STORAGE_KEY = 'smartretail_ai_ui_flags_v2'
 
 /**
  * Neutral default store settings before backend hydration.
- * Store settings are persisted in PostgreSQL (`store_settings`), never in localStorage.
+ * Store settings are persisted in the backend database (`store_settings`), never in localStorage.
  * Unverified store contact details, GSTIN, and return policy remain intentionally blank.
  */
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
@@ -71,6 +71,6 @@ export const storageService = {
   },
 
   saveStorePreferences(_settings: StoreSettings): void {
-    // Store settings are now saved exclusively to PostgreSQL via storeSettingsService
+    // Store settings are now saved exclusively to the backend database via storeSettingsService
   },
 }

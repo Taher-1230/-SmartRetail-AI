@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { ArrowRightLeft, Copy, Info, KeyRound, Loader2, Lock, Sparkles, Store } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/useToast'
 import { useDesktopEnvironment } from '@/runtime/desktopEnvironmentContext'
 import { ApiClientError } from '@/services/apiClient'
 import { authService } from '@/services/authService'
+import { copyTextSafely, selectElementText } from '@/utils/clipboard'
 
 export function LoginPage() {
   const { user, isBootstrapping, signIn } = useApp()
@@ -31,6 +32,8 @@ export function LoginPage() {
   const [recBusy, setRecBusy] = useState(false)
   const [recError, setRecError] = useState('')
   const [rotatedCode, setRotatedCode] = useState('')
+  const [copyErrorHint, setCopyErrorHint] = useState('')
+  const rotatedCodeRef = useRef<HTMLElement | null>(null)
   const [switchingEnv, setSwitchingEnv] = useState(false)
 
   if (isBootstrapping) {
@@ -291,21 +294,38 @@ export function LoginPage() {
                       Password updated! Save your rotated next-use recovery code:
                     </p>
                     <div className="flex items-center justify-between gap-2 rounded border border-amber-300 bg-white px-3 py-2">
-                      <code className="select-all font-mono text-sm font-bold text-slate-900">
+                      <code ref={rotatedCodeRef} className="select-all font-mono text-sm font-bold text-slate-900">
                         {rotatedCode}
                       </code>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(rotatedCode)
-                          showToast({ variant: 'success', title: 'New recovery code copied' })
+                        aria-label="Copy rotated recovery code"
+                        onClick={async () => {
+                          setCopyErrorHint('')
+                          const copied = await copyTextSafely(rotatedCode)
+                          if (copied) {
+                            showToast({ variant: 'success', title: 'New recovery code copied' })
+                          } else {
+                            selectElementText(rotatedCodeRef.current)
+                            setCopyErrorHint('Automatic copy failed — press Ctrl+C or write down the highlighted code.')
+                            showToast({
+                              variant: 'error',
+                              title: 'Copy failed — manual backup required',
+                              description: 'Select the highlighted recovery code and press Ctrl+C.',
+                            })
+                          }
                         }}
                       >
                         <Copy className="h-3.5 w-3.5" />
                       </Button>
                     </div>
+                    {copyErrorHint && (
+                      <p role="alert" className="text-[11px] font-medium text-red-700">
+                        {copyErrorHint}
+                      </p>
+                    )}
                     <Button
                       type="button"
                       className="w-full"

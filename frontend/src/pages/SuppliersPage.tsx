@@ -281,7 +281,7 @@ export function SuppliersPage() {
           <DialogHeader>
             <DialogTitle>{editing ? 'Edit Supplier' : 'Add Supplier'}</DialogTitle>
             <DialogDescription>
-              Store verified vendor details in PostgreSQL for purchase orders and stock receipts.
+              Store verified vendor details in your store database for purchase orders and stock receipts.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">

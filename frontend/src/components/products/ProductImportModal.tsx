@@ -126,7 +126,7 @@ export function ProductImportModal({ open, onOpenChange }: ProductImportModalPro
         {loadingPreview && (
           <div className="flex items-center justify-center py-6 text-xs text-slate-500">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Validating rows against PostgreSQL...
+            Validating rows against store catalog...
           </div>
         )}
 

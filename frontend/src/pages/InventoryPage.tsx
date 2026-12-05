@@ -189,7 +189,7 @@ export function InventoryPage() {
               <div>
                 <CardTitle>Live Stock & Valuation Ledger</CardTitle>
                 <CardDescription>
-                  Negative stock is blocked at both API validation and PostgreSQL CHECK constraint levels.
+                  Negative stock is blocked at both API validation and database constraint levels.
                 </CardDescription>
               </div>
               <div className="relative sm:w-64">

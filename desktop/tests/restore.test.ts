@@ -8,10 +8,19 @@ const electron = vi.hoisted(() => ({
   callbacks: new Map<string, (event: IpcMainInvokeEvent, args?: unknown) => unknown>(),
   cookies: vi.fn(),
   clear: vi.fn(),
+  clipboardValue: '',
+  writeText: vi.fn(async (value: string) => {
+    electron.clipboardValue = value
+  }),
+  readText: vi.fn(async () => electron.clipboardValue),
 }))
 vi.mock('electron', () => ({
   app: { isPackaged: true, getVersion: () => '0.2.2' },
   BrowserWindow: class {},
+  clipboard: {
+    writeText: electron.writeText,
+    readText: electron.readText,
+  },
   dialog: {},
   ipcMain: {
     handle: (channel: string, handler: (event: IpcMainInvokeEvent, args?: unknown) => unknown) =>
@@ -125,5 +134,17 @@ describe('Native restore IPC authorization and lifecycle', () => {
     await expect(active).resolves.toMatchObject({ ok: true })
     await expect(switchWorkspace(sender, { environment: 'demo' })).resolves.toBeDefined()
     expect(manager.getActiveEnvironment()).toBe('demo')
+  })
+
+  it('copies recovery text only from trusted main frame via desktop:copyText IPC (BUG-001)', async () => {
+    const copyHandler = electron.callbacks.get('desktop:copyText')
+    if (!copyHandler) throw new Error('Copy IPC handler missing')
+    const sampleCode = 'SR-TEST-1111-2222-3333'
+    await expect(copyHandler(sender, { text: sampleCode })).resolves.toEqual({ ok: true })
+    expect(electron.writeText).toHaveBeenCalledWith(sampleCode)
+
+    const evilFrame = { url: 'https://evil.example/' } as IpcMainInvokeEvent['senderFrame']
+    await expect(copyHandler({ ...sender, senderFrame: evilFrame }, { text: sampleCode })).rejects.toThrow(/blocked|untrusted/i)
+    await expect(copyHandler(sender, { text: '' })).rejects.toThrow()
   })
 })

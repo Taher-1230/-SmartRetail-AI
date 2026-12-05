@@ -57,6 +57,10 @@ const BRIDGE_API = {
     return ipcRenderer.invoke('desktop:saveDocumentPdf', { payload, filename })
   },
 
+  copyText(text: string): Promise<unknown> {
+    return ipcRenderer.invoke('desktop:copyText', { text })
+  },
+
   onBackendStatus(callback: (status: unknown) => void): () => void {
     const handler = (_event: IpcRendererEvent, status: unknown) => {
       callback(status)

@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({
   app: { isPackaged: false, getVersion: () => '0.1.0' },
   BrowserWindow: class {},
+  clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => '') },
   dialog: { showSaveDialog: vi.fn() },
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   screen: { getAllDisplays: () => [] },
@@ -262,8 +263,152 @@ describe('Desktop Security, CSP, IPC, Navigation & Static Server', () => {
       expect(ALLOWED_IPC_CHANNELS).toContain('desktop:switchEnvironment')
       expect(ALLOWED_IPC_CHANNELS).toContain('desktop:reloadWindow')
       expect(ALLOWED_IPC_CHANNELS).toContain('desktop:restoreBackupExclusive')
+      expect(ALLOWED_IPC_CHANNELS).toContain('desktop:copyText')
     } finally {
       fs.rmSync(tmpBase, { recursive: true, force: true })
     }
+  })
+
+  it('normalizes decimal-string API invoice payloads and rejects malformed print numbers (BUG-004)', () => {
+    const basePayload = {
+      kind: 'invoice' as const,
+      format: 'A4' as const,
+      invoiceNumber: 'JC-20261205-0001',
+      createdAt: '05 Dec 2026, 04:15 PM',
+      billType: 'TAX_INVOICE' as const,
+      storeName: 'Janta Creation',
+      customerName: 'Asha Mehta',
+      paymentMethod: 'Split',
+      balanceDue: '1000.00',
+      advanceApplied: '500.00',
+      tenderDetails: [{ method: 'Cash', amount: '1000.00' }],
+      subtotal: '2380.95',
+      discountTotal: '0.00',
+      taxAmount: '119.05',
+      cgstAmount: '59.53',
+      sgstAmount: '59.52',
+      igstAmount: '0.00',
+      totalAmount: '2500.00',
+      items: [
+        {
+          name: 'Cabin Trolley Bag',
+          sku: 'D7-CABIN',
+          hsnCode: '42021220',
+          quantity: 1,
+          unitPrice: '2380.95',
+          taxRate: '5.00',
+          lineTotal: '2500.00',
+        },
+      ],
+    }
+
+    const parsed = PrintPayloadSchema.parse(basePayload)
+    expect(parsed.kind).toBe('invoice')
+    if (parsed.kind === 'invoice') {
+      expect(parsed.items[0].taxRate).toBe(5)
+      expect(parsed.balanceDue).toBe(1000)
+      expect(parsed.advanceApplied).toBe(500)
+      expect(parsed.cgstAmount).toBe(59.53)
+    }
+
+    for (const fmt of ['A4', '80MM', '58MM'] as const) {
+      const html = buildIsolatedPrintHtml({ ...parsed, format: fmt } as never)
+      expect(html).toContain('JC-20261205-0001')
+      expect(html).toContain('Cabin Trolley Bag')
+      expect(html).toContain('CGST')
+      expect(html).toContain('SGST')
+    }
+
+    const legacy = PrintPayloadSchema.parse({
+      ...basePayload,
+      billType: 'LEGACY_DEMO',
+      taxAmount: '0.00',
+      cgstAmount: '0.00',
+      sgstAmount: '0.00',
+      items: [{ ...basePayload.items[0], taxRate: null }],
+    })
+    expect(legacy.kind).toBe('invoice')
+    expect(buildIsolatedPrintHtml(legacy)).toContain('HISTORICAL DEMO RECORD')
+
+    expect(() =>
+      PrintPayloadSchema.parse({
+        ...basePayload,
+        items: [{ ...basePayload.items[0], taxRate: 'not-a-number' }],
+      }),
+    ).toThrow()
+    expect(() =>
+      PrintPayloadSchema.parse({
+        ...basePayload,
+        items: [{ ...basePayload.items[0], taxRate: '150' }],
+      }),
+    ).toThrow()
+    expect(() =>
+      PrintPayloadSchema.parse({
+        ...basePayload,
+        totalAmount: Number.NaN,
+      }),
+    ).toThrow()
+  })
+
+  it('generates software-decodable Code 128B barcode SVGs with compliant quiet zones', () => {
+    const patterns = [
+      '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+      '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+      '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+      '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+      '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+      '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+      '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+      '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+      '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+      '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+      '114131', '311141', '411131', '211412', '211214', '211232', '2331112',
+    ]
+
+    const decodeCode128BSvg = (svg: string): string => {
+      const vb = /viewBox="0 0 (\d+) \d+"/.exec(svg)
+      expect(vb).toBeTruthy()
+      const totalWidth = Number(vb![1])
+      const rects = Array.from(svg.matchAll(/<rect x="(\d+)" y="0" width="(\d+)"/g)).map((m) => ({
+        x: Number(m[1]),
+        w: Number(m[2]),
+      }))
+      expect(rects[0].x).toBeGreaterThanOrEqual(10) // left quiet zone
+      const last = rects[rects.length - 1]
+      expect(totalWidth - (last.x + last.w)).toBeGreaterThanOrEqual(10) // right quiet zone
+
+      // 3 bars per data/start/check symbol + 4 bars for STOP
+      const symCount = (rects.length - 4) / 3
+      expect(Number.isInteger(symCount)).toBe(true)
+      const ids: number[] = []
+      for (let i = 0; i < symCount; i += 1) {
+        const b0 = rects[i * 3]
+        const b1 = rects[i * 3 + 1]
+        const b2 = rects[i * 3 + 2]
+        const nextBar = rects[(i + 1) * 3]
+        const pat = `${b0.w}${b1.x - (b0.x + b0.w)}${b1.w}${b2.x - (b1.x + b1.w)}${b2.w}${nextBar.x - (b2.x + b2.w)}`
+        const idx = patterns.indexOf(pat)
+        expect(idx).toBeGreaterThanOrEqual(0)
+        ids.push(idx)
+      }
+      expect(ids[0]).toBe(104) // Start Code B
+      const s0 = rects[rects.length - 4]
+      const s1 = rects[rects.length - 3]
+      const s2 = rects[rects.length - 2]
+      const s3 = rects[rects.length - 1]
+      expect(`${s0.w}${s1.x - (s0.x + s0.w)}${s1.w}${s2.x - (s1.x + s1.w)}${s2.w}${s3.x - (s2.x + s2.w)}${s3.w}`).toBe(patterns[106])
+
+      const dataIds = ids.slice(1, -1)
+      const checkId = ids[ids.length - 1]
+      let checksum = 104
+      dataIds.forEach((val, pos) => {
+        checksum += val * (pos + 1)
+      })
+      expect(checksum % 103).toBe(checkId)
+      return dataIds.map((v) => String.fromCharCode(v + 32)).join('')
+    }
+
+    expect(decodeCode128BSvg(renderCode128BSvg('JC-100001'))).toBe('JC-100001')
+    expect(decodeCode128BSvg(renderCode128BSvg('D7-TEST-40X25'))).toBe('D7-TEST-40X25')
   })
 })

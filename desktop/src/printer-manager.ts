@@ -12,6 +12,46 @@ export interface DesktopPrinterInfo {
   status?: number
 }
 
+const DECIMAL_STRING_RE = /^-?\d+(?:\.\d+)?$/
+
+function parseFiniteDecimalInput(raw: unknown): unknown {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : NaN
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed || !DECIMAL_STRING_RE.test(trimmed)) return raw
+    const parsed = Number(trimmed)
+    return Number.isFinite(parsed) ? parsed : raw
+  }
+  return raw
+}
+
+function requiredDecimal(min = -999999999.99, max = 999999999.99) {
+  return z.preprocess(parseFiniteDecimalInput, z.number().finite().min(min).max(max))
+}
+
+function optionalDecimal(min = 0, max = 999999999.99) {
+  return z.preprocess(
+    (raw) => (raw === undefined ? undefined : parseFiniteDecimalInput(raw)),
+    z.number().finite().min(min).max(max).optional(),
+  )
+}
+
+function nullableOptionalDecimal(min = 0, max = 100) {
+  return z.preprocess(
+    (raw) => (raw === undefined || raw === null ? raw : parseFiniteDecimalInput(raw)),
+    z.number().finite().min(min).max(max).nullable().optional(),
+  )
+}
+
+function defaultDecimal(defaultValue: number, min = 0, max = 999999999.99) {
+  return z.preprocess(
+    (raw) => (raw === undefined ? defaultValue : parseFiniteDecimalInput(raw)),
+    z.number().finite().min(min).max(max),
+  )
+}
+
 export const InvoicePrintPayloadSchema = z.object({
   kind: z.literal('invoice'),
   format: z.enum(['A4', '80MM', '58MM']),
@@ -25,19 +65,19 @@ export const InvoicePrintPayloadSchema = z.object({
   customerName: z.string().max(150),
   customerPhone: z.string().max(40).default(''),
   paymentMethod: z.string().max(32),
-  balanceDue: z.number().min(0).max(999999999.99).optional(),
-  advanceApplied: z.number().min(0).max(999999999.99).optional(),
+  balanceDue: optionalDecimal(0, 999999999.99),
+  advanceApplied: optionalDecimal(0, 999999999.99),
   paymentDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  tenderDetails: z.array(z.object({ method: z.string().max(32), amount: z.number().min(0).max(999999999.99) })).max(4).optional(),
+  tenderDetails: z.array(z.object({ method: z.string().max(32), amount: requiredDecimal(0, 999999999.99) })).max(4).optional(),
   customerAddress: z.string().max(400).optional(),
   customerGstin: z.string().max(15).optional(),
-  subtotal: z.number(),
-  discountTotal: z.number(),
-  taxAmount: z.number(),
-  cgstAmount: z.number().default(0),
-  sgstAmount: z.number().default(0),
-  igstAmount: z.number().default(0),
-  totalAmount: z.number(),
+  subtotal: requiredDecimal(0),
+  discountTotal: requiredDecimal(0),
+  taxAmount: requiredDecimal(0),
+  cgstAmount: defaultDecimal(0),
+  sgstAmount: defaultDecimal(0),
+  igstAmount: defaultDecimal(0),
+  totalAmount: requiredDecimal(0),
   footerText: z.string().max(300).default(''),
   returnPolicy: z.string().max(500).default(''),
   items: z
@@ -47,9 +87,9 @@ export const InvoicePrintPayloadSchema = z.object({
         sku: z.string().max(64),
         hsnCode: z.string().max(20).optional().nullable(),
         quantity: z.number().int().positive(),
-        unitPrice: z.number(),
-        taxRate: z.number().optional().nullable(),
-        lineTotal: z.number(),
+        unitPrice: requiredDecimal(0),
+        taxRate: nullableOptionalDecimal(0, 100),
+        lineTotal: requiredDecimal(0),
       }),
     )
     .min(1)
@@ -67,7 +107,7 @@ export const BarcodePrintPayloadSchema = z.object({
         name: z.string().max(200),
         sku: z.string().max(64),
         barcode: z.string().min(1).max(64),
-        sellingPrice: z.number().nonnegative(),
+        sellingPrice: requiredDecimal(0),
         copies: z.number().int().min(1).max(100),
       }),
     )
@@ -147,9 +187,10 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
           <tr>
             <td style="padding:3px 2px; border-bottom:1px dashed #e2e8f0;">
               <div style="font-weight:600; word-break:break-word;">${escapeHtml(it.name)}</div>
-              <div style="color:#64748b; font-size:0.85em;">${escapeHtml(it.sku)}${it.hsnCode ? ` · HSN ${escapeHtml(it.hsnCode)}` : ''}</div>
+              <div style="color:#64748b; font-size:0.85em;">${escapeHtml(it.sku)}${it.hsnCode ? ` · HSN ${escapeHtml(it.hsnCode)}` : ''}${it.taxRate != null ? ` · GST ${it.taxRate}%` : ''}${isThermal ? ` · ${formatMoney(it.unitPrice)} × ${it.quantity}` : ''}</div>
             </td>
             <td style="padding:3px 2px; text-align:right; vertical-align:top; border-bottom:1px dashed #e2e8f0;">${it.quantity}</td>
+            ${!isThermal ? `<td style="padding:3px 2px; text-align:right; vertical-align:top; border-bottom:1px dashed #e2e8f0;">${formatMoney(it.unitPrice)}</td>` : ''}
             <td style="padding:3px 2px; text-align:right; vertical-align:top; border-bottom:1px dashed #e2e8f0;">${formatMoney(it.lineTotal)}</td>
           </tr>`,
       )
@@ -186,6 +227,7 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
     <div class="row"><span>Invoice:</span><span class="bold">${escapeHtml(payload.invoiceNumber)}</span></div>
     <div class="row"><span>Date:</span><span>${escapeHtml(payload.createdAt)}</span></div>
     <div class="row"><span>Customer:</span><span>${escapeHtml(payload.customerName)}</span></div>
+    ${payload.customerPhone ? `<div class="row"><span>Phone:</span><span>${escapeHtml(payload.customerPhone)}</span></div>` : ''}
     ${payload.customerAddress ? `<div class="row"><span>Address</span><span>${escapeHtml(payload.customerAddress)}</span></div>` : ''}
     ${payload.customerGstin ? `<div class="row"><span>Customer GSTIN</span><span>${escapeHtml(payload.customerGstin)}</span></div>` : ''}
     <div class="row"><span>Mode:</span><span>${escapeHtml(payload.paymentMethod)}</span></div>
@@ -197,7 +239,7 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
     <table>
       <thead>
         <tr style="border-bottom:1px solid #cbd5e1; text-align:left; font-size:0.9em;">
-          <th>Item</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Amount</th>
+          <th>Item</th><th style="text-align:right;">Qty</th>${!isThermal ? '<th style="text-align:right;">Rate</th>' : ''}<th style="text-align:right;">Amount</th>
         </tr>
       </thead>
       <tbody>${rowsHtml}</tbody>
@@ -208,6 +250,7 @@ export function buildIsolatedPrintHtml(payload: PrintPayload): string {
     ${payload.cgstAmount > 0 ? `<div class="row"><span>CGST</span><span>${formatMoney(payload.cgstAmount)}</span></div>` : ''}
     ${payload.sgstAmount > 0 ? `<div class="row"><span>SGST</span><span>${formatMoney(payload.sgstAmount)}</span></div>` : ''}
     ${payload.igstAmount > 0 ? `<div class="row"><span>IGST</span><span>${formatMoney(payload.igstAmount)}</span></div>` : ''}
+    ${payload.taxAmount > 0 && payload.cgstAmount === 0 && payload.sgstAmount === 0 && payload.igstAmount === 0 ? `<div class="row"><span>Tax / GST</span><span>${formatMoney(payload.taxAmount)}</span></div>` : ''}
     <div class="row bold" style="font-size:1.1em; margin-top:4px;"><span>Grand Total</span><span>${formatMoney(payload.totalAmount)}</span></div>
     ${payload.footerText ? `<div class="divider"></div><div class="center">${escapeHtml(payload.footerText)}</div>` : ''}
     ${payload.returnPolicy ? `<div class="center" style="color:#475569; margin-top:2px;">Return Policy: ${escapeHtml(payload.returnPolicy)}</div>` : ''}

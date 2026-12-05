@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { FolderPlus, ImagePlus, Loader2, Printer, RefreshCw, Save, Trash2, UserPlus, Users } from 'lucide-react'
+import { ArrowLeft, FolderPlus, ImagePlus, Loader2, Printer, RefreshCw, Save, Trash2, UserPlus, Users } from 'lucide-react'
 import { z } from 'zod'
 import { SettingsBackupCard } from '@/components/settings/SettingsBackupCard'
 import { SettingsSecurityCard } from '@/components/settings/SettingsSecurityCard'
@@ -25,6 +26,7 @@ import {
   type DesktopPrinterInfo,
   type DesktopRuntimeInfo,
 } from '@/runtime/desktopBridge'
+import { useDesktopEnvironment } from '@/runtime/desktopEnvironmentContext'
 import { ApiClientError } from '@/services/apiClient'
 import { userService } from '@/services/userService'
 import type { StoreSettingsUpdate, User, UserRole } from '@/types'
@@ -91,8 +93,26 @@ export function SettingsPage() {
   const [newCatName, setNewCatName] = useState('')
   const [newCatDesc, setNewCatDesc] = useState('')
   const [creatingCat, setCreatingCat] = useState(false)
+  const [catCreatedCount, setCatCreatedCount] = useState(0)
 
-  const isDesktop = desktopBridge.isDesktop()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const { isDesktop: desktopContextActive, activeEnvironment } = useDesktopEnvironment()
+  const isDesktop = desktopContextActive || desktopBridge.isDesktop()
+  const returnToProducts = searchParams.get('returnTo') === '/products'
+  const focusCategories = searchParams.get('section') === 'categories'
+  const categoriesCardRef = useRef<HTMLDivElement | null>(null)
+  const catNameInputRef = useRef<HTMLInputElement | null>(null)
+  const storeSourceBadge = isDesktop
+    ? activeEnvironment === 'demo'
+      ? 'Demo Mode SQLite'
+      : 'Real Store SQLite'
+    : 'PostgreSQL Persisted'
+  const categorySourceLabel = isDesktop
+    ? activeEnvironment === 'demo'
+      ? 'Isolated Demo SQLite'
+      : 'Local Real Store SQLite'
+    : 'Live PostgreSQL'
   const [desktopInfo, setDesktopInfo] = useState<DesktopRuntimeInfo | null>(null)
   const [printers, setPrinters] = useState<DesktopPrinterInfo[]>([])
   const [receiptPrinter, setReceiptPrinter] = useState<string>('__system__')
@@ -154,6 +174,12 @@ export function SettingsPage() {
 
   const watchedLogo = useWatch({ control, name: 'logoDataUrl' })
   const watchedGstRegistered = useWatch({ control, name: 'isGstRegistered' })
+
+  useEffect(() => {
+    if (!focusCategories || !isAdmin) return
+    categoriesCardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    catNameInputRef.current?.focus()
+  }, [focusCategories, isAdmin])
 
   useEffect(() => {
     if (!isDesktop) return
@@ -333,6 +359,7 @@ export function SettingsPage() {
     }
     setNewCatName('')
     setNewCatDesc('')
+    setCatCreatedCount((prev) => prev + 1)
     showToast({
       variant: 'success',
       title: 'Category added',
@@ -344,7 +371,11 @@ export function SettingsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Store Settings & Administration"
-        description="Configure PostgreSQL-backed store identity, GST registration, invoice defaults, categories, and staff accounts."
+        description={
+          isDesktop
+            ? `Configure ${activeEnvironment === 'demo' ? 'Demo Mode (local SQLite)' : 'Real Store (local SQLite)'} identity, GST registration, invoice defaults, categories, and staff accounts.`
+            : 'Configure PostgreSQL-backed store identity, GST registration, invoice defaults, categories, and staff accounts.'
+        }
         actions={
           <Badge variant="default">
             Role: {user?.role === 'admin' ? 'Administrator' : 'Employee (Read-Only Config)'}
@@ -352,7 +383,7 @@ export function SettingsPage() {
         }
       />
 
-      {/* Store Profile & Tax Configuration (PostgreSQL persisted, admin writable) */}
+      {/* Store Profile & Tax Configuration */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -362,7 +393,7 @@ export function SettingsPage() {
                 Applies to new invoices, receipts, and barcode labels. Historical invoices remain immutable snapshots.
               </CardDescription>
             </div>
-            <Badge variant="secondary">PostgreSQL Persisted</Badge>
+            <Badge variant="secondary">{storeSourceBadge}</Badge>
           </div>
         </CardHeader>
         <CardContent>
@@ -723,17 +754,47 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card ref={categoriesCardRef} id="settings-categories" className={focusCategories ? 'ring-2 ring-[#059669]/40' : undefined}>
             <CardHeader>
-              <CardTitle>Product Categories & Database Totals</CardTitle>
-              <CardDescription>
-                Live PostgreSQL categories ({categories.length}), active SKUs ({products.length}), and invoices ({transactions.length}).
-              </CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle>Product Categories & Store Totals</CardTitle>
+                  <CardDescription>
+                    {categorySourceLabel} categories ({categories.length}), active SKUs ({products.length}), and invoices ({transactions.length}).
+                  </CardDescription>
+                </div>
+                {returnToProducts && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={categories.length > 0 ? 'default' : 'outline'}
+                    onClick={() => navigate('/products')}
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Return to Products
+                  </Button>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              {returnToProducts && categories.length === 0 && (
+                <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Create your first retail category below (for example, Travelling Bags or Handbags), then return to Products to add SKUs.
+                </p>
+              )}
+              {returnToProducts && catCreatedCount > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  <span>Category saved. You can now add products in this category.</span>
+                  <Button type="button" size="sm" onClick={() => navigate('/products')}>
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back to Products
+                  </Button>
+                </div>
+              )}
               <form onSubmit={handleCreateCategory} className="space-y-3 rounded-md border border-slate-200 p-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Input
+                    ref={catNameInputRef}
                     placeholder="Category name"
                     value={newCatName}
                     onChange={(e) => setNewCatName(e.target.value)}

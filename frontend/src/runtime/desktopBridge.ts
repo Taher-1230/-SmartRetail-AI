@@ -110,6 +110,7 @@ interface RawDesktopBridge {
     options?: { deviceName?: string | null; copies?: number; silent?: boolean },
   ) => Promise<DesktopPrintResult>
   saveDocumentPdf?: (payload: unknown, filename: string) => Promise<DesktopSavePdfResult>
+  copyText?: (text: string) => Promise<{ ok: boolean }>
   onBackendStatus?: (callback: (status: DesktopBackendStatus) => void) => () => void
 }
 
@@ -211,6 +212,16 @@ export const desktopBridge = {
   async saveDocumentPdf(payload: unknown, filename: string): Promise<DesktopSavePdfResult | null> {
     if (!window.smartretailDesktop?.saveDocumentPdf) return null
     return window.smartretailDesktop.saveDocumentPdf(payload, filename)
+  },
+
+  async copyText(text: string): Promise<boolean> {
+    if (!window.smartretailDesktop?.copyText) return false
+    try {
+      const res = await window.smartretailDesktop.copyText(text)
+      return Boolean(res?.ok)
+    } catch {
+      return false
+    }
   },
 
   subscribeBackendStatus(callback: (status: DesktopBackendStatus) => void): () => void {

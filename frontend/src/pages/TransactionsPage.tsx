@@ -50,6 +50,7 @@ import { businessService } from '@/services/businessService'
 import { RecordPaymentDialog } from '@/components/business/RecordPaymentDialog'
 import { transactionService } from '@/services/transactionService'
 import type { DateRangePreset, SalesReturn, Transaction } from '@/types'
+import { downloadBusinessPdf } from '@/utils/businessExports'
 import { formatIndianDateTime, formatINR } from '@/utils/formatters'
 
 export function TransactionsPage({ initialTab = 'sales' }: { initialTab?: 'sales' | 'returns' }) {
@@ -506,6 +507,34 @@ export function TransactionsPage({ initialTab = 'sales' }: { initialTab?: 'sales
             <Button variant="outline" onClick={() => setSelectedReturn(null)}>
               Close
             </Button>
+            {selectedReturn && (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void downloadBusinessPdf(
+                    `${selectedReturn.returnNumber}.pdf`,
+                    `Sales Return Credit Slip ${selectedReturn.returnNumber}`,
+                    [
+                      `${settings.storeName} · Original Invoice ${selectedReturn.invoiceNumber}`,
+                      `Date: ${formatIndianDateTime(selectedReturn.createdAt)} · Refund Mode: ${selectedReturn.refundMethod}`,
+                      `Reason: ${selectedReturn.reason}`,
+                      `Total Credit: Rs. ${Number(selectedReturn.totalRefund).toFixed(2)}`,
+                    ],
+                    ['Item', 'SKU', 'Condition', 'Qty', 'Credit'],
+                    selectedReturn.items.map((item) => [
+                      item.productName,
+                      item.sku,
+                      item.condition,
+                      item.quantity,
+                      Number(item.lineRefundTotal).toFixed(2),
+                    ]),
+                  )
+                }
+              >
+                <Download className="h-4 w-4" />
+                Save PDF
+              </Button>
+            )}
             <Button onClick={() => window.print()}>
               <Printer className="h-4 w-4" />
               Print Return Slip

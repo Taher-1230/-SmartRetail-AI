@@ -146,9 +146,9 @@ export function BusinessInsightsPage() {
               />
             ) : (
               <KpiCard
-                title="Average Order Value"
+                title="Avg Gross Bill (Excl. Tax)"
                 value={formatINR(insights.summary.averageOrderValue)}
-                subtitle="Gross profit restricted to admins"
+                subtitle="Before returns · gross profit restricted to admins"
                 icon={BarChart3}
                 tone="navy"
               />

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Ban, Barcode, Download, Edit2, Loader2, Package, Plus, Printer, Search, Upload } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { Ban, Barcode, Download, Edit2, FolderPlus, Loader2, Package, Plus, Printer, Search, Upload } from 'lucide-react'
 import { BarcodePrintModal } from '@/components/products/BarcodePrintModal'
 import { ProductFormDialog } from '@/components/products/ProductFormDialog'
 import { ProductPricingDialog } from '@/components/products/ProductPricingDialog'
@@ -48,6 +49,7 @@ export function ProductsPage() {
     removeProduct,
   } = useApp()
   const { showToast } = useToast()
+  const navigate = useNavigate()
 
   const isAdmin = user?.role === 'admin'
 
@@ -226,7 +228,11 @@ export function ProductsPage() {
               </Button>
             )}
             {isAdmin && (
-              <Button onClick={openCreate} disabled={categories.length === 0}>
+              <Button
+                onClick={openCreate}
+                disabled={categories.length === 0}
+                title={categories.length === 0 ? 'Create at least one category before adding products' : undefined}
+              >
                 <Plus className="h-4 w-4" />
                 Add Product
               </Button>
@@ -234,6 +240,30 @@ export function ProductsPage() {
           </div>
         }
       />
+
+      {categories.length === 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+        >
+          <div className="space-y-0.5">
+            <p className="font-semibold">Create a category before adding products</p>
+            <p className="text-amber-900">
+              Every product belongs to a retail category. Create at least one category first to enable Add Product.
+            </p>
+          </div>
+          {isAdmin && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => navigate('/settings?section=categories&returnTo=/products')}
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              Create Category
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Filter Bar */}
       <Card>
@@ -310,8 +340,20 @@ export function ProductsPage() {
           <div className="p-6">
             <EmptyState
               icon={Package}
-              title="No matching products"
-              description="No active SKUs match your search query or filters. Clear filters to view all items."
+              title={
+                categories.length === 0 && !hasActiveFilters
+                  ? 'No retail categories yet'
+                  : products.length === 0 && !hasActiveFilters
+                    ? 'No products in your store yet'
+                    : 'No matching products'
+              }
+              description={
+                categories.length === 0 && !hasActiveFilters
+                  ? 'At least one category must be created before you can add products.'
+                  : products.length === 0 && !hasActiveFilters
+                    ? 'Add your first retail product or import an existing CSV/XLSX catalog.'
+                    : 'No active SKUs match your search query or filters. Clear filters to view all items.'
+              }
               action={
                 hasActiveFilters ? (
                   <Button
@@ -323,6 +365,11 @@ export function ProductsPage() {
                     }}
                   >
                     Clear Filters
+                  </Button>
+                ) : categories.length === 0 && isAdmin ? (
+                  <Button onClick={() => navigate('/settings?section=categories&returnTo=/products')}>
+                    <FolderPlus className="h-4 w-4" />
+                    Create Category
                   </Button>
                 ) : undefined
               }
