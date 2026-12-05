@@ -7,7 +7,7 @@ Use fictional data in a disposable Real Store workspace. Keep a separate sheet f
 1. Use the Windows x64 candidate in the release report. For application acceptance without installing it, use the verified extracted application and the launcher from the repository root.
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-day7-acceptance.ps1 -Application .\desktop\dist-installer\win-unpacked\SmartRetail.exe
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-day7-acceptance.ps1 -Application .\build\day7-rc1\win-unpacked\SmartRetail.exe
    ```
 
 2. Save the printed acceptance workspace path. To resume, supply the same application executable and add `-Workspace '<printed path>'`. The launcher supplies a separate ledger root and Chromium profile. In Settings, confirm the desktop data directory matches the printed ledger root before entering any samples.

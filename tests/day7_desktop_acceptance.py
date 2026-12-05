@@ -55,8 +55,51 @@ class StoreUi:
         self.fill(selector, value)
 
     def key(self, key, code):
-        self.browser.command("Input.dispatchKeyEvent", type="rawKeyDown", key=key, windowsVirtualKeyCode=code)
-        self.browser.command("Input.dispatchKeyEvent", type="keyUp", key=key, windowsVirtualKeyCode=code)
+        self.browser.command("Page.bringToFront")
+        if key == "Enter":
+            self.browser.command(
+                "Input.dispatchKeyEvent",
+                type="rawKeyDown",
+                key="Enter",
+                code="Enter",
+                windowsVirtualKeyCode=13,
+                nativeVirtualKeyCode=13,
+            )
+            self.browser.command(
+                "Input.dispatchKeyEvent",
+                type="char",
+                key="Enter",
+                code="Enter",
+                text="\r",
+                unmodifiedText="\r",
+                windowsVirtualKeyCode=13,
+                nativeVirtualKeyCode=13,
+            )
+            self.browser.command(
+                "Input.dispatchKeyEvent",
+                type="keyUp",
+                key="Enter",
+                code="Enter",
+                windowsVirtualKeyCode=13,
+                nativeVirtualKeyCode=13,
+            )
+            return
+        self.browser.command(
+            "Input.dispatchKeyEvent",
+            type="keyDown",
+            key=key,
+            code=key,
+            windowsVirtualKeyCode=code,
+            nativeVirtualKeyCode=code,
+        )
+        self.browser.command(
+            "Input.dispatchKeyEvent",
+            type="keyUp",
+            key=key,
+            code=key,
+            windowsVirtualKeyCode=code,
+            nativeVirtualKeyCode=code,
+        )
 
     def route(self, path):
         href = json.dumps(f'a[href="{path}"]')
@@ -99,7 +142,15 @@ def setup(ui):
     ui.until("Boolean(document.querySelector('code')?.innerText.startsWith('SR-'))", "one-time recovery code")
     ui.until("document.querySelector('input[type=checkbox]').click(); true", "recovery acknowledgement")
     ui.click("Open Store Workspace")
-    launch_login(ui.browser, EMAIL, PASSWORD)
+    state = ui.until(
+        "document.querySelector('input[type=password]') ? 'login' "
+        ": (document.querySelector('a[href=\"/settings\"]') ? 'ready' : false)",
+        "post-setup workspace or login",
+    )
+    if state == "login":
+        launch_login(ui.browser, EMAIL, PASSWORD)
+    else:
+        wait_until(lambda: ui.browser.api("/api/auth/me")["status"] == 200, "setup session sign-in")
 
 
 def real_workflow(ui, directory):
@@ -116,6 +167,7 @@ def real_workflow(ui, directory):
     ui.fill("#prod-size", "Cabin")
     ui.fill("#prod-cost", "700.00")
     ui.fill("#prod-price", "1180.75")
+    ui.fill("#prod-stock", "0")
     ui.click("Generate Internal Code 128")
     barcode = ui.until("document.querySelector('#prod-barcode')?.value || false", "generated barcode")
     assert barcode.startswith("JC-")
@@ -127,7 +179,7 @@ def real_workflow(ui, directory):
     ui.route("/suppliers")
     ui.click("Add Supplier")
     ui.fill("#sup-name", "Synthetic luggage supplier")
-    ui.click("Add Supplier", 'button[type="submit"]')
+    ui.click("Save Supplier", 'button[type="submit"]')
     ui.text("Synthetic luggage supplier", "main")
     supplier = next(row for row in ui.api("/api/suppliers") if row["name"] == "Synthetic luggage supplier")
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
@@ -137,6 +189,8 @@ def real_workflow(ui, directory):
         "payments": [{"method": "BankTransfer", "amount": "3000.00"}],
     }, expect=201, key="desktop-purchase")
     assert Decimal(receipt["settlement"]["outstanding"]) == Decimal("4000")
+    ui.browser.eval("window.location.reload(); true")
+    ui.until('Boolean(document.querySelector(\'a[href="/purchases"]\'))', "reloaded workspace after purchase API")
     ui.route("/purchases")
     ui.text(receipt["purchaseRef"], "main")
 
@@ -147,12 +201,16 @@ def real_workflow(ui, directory):
     ui.text("5,000.00", "main")
     ui.route("/pos")
     lookup = 'input[aria-label="Barcode or SKU lookup"]'
+    ui.until(f"Boolean(document.querySelector({json.dumps(lookup)}))", "POS lookup field")
     ui.key("F2", 113)
     ui.until(f"document.activeElement?.matches({json.dumps(lookup)})", "F2 barcode focus")
     ui.browser.command("Input.insertText", text=barcode)
+    ui.until(f"document.querySelector({json.dumps(lookup)})?.value === {json.dumps(barcode)}", "POS barcode typed")
     ui.key("Enter", 13)
-    ui.until(f"Boolean(document.querySelector({json.dumps('button[aria-label="Remove ' + PRODUCT + '"]')}))",
-             "keyboard barcode enters the POS cart")
+    ui.until(
+        f"Boolean(document.querySelector({json.dumps('button[aria-label=\"Remove ' + PRODUCT + '\"]')}))",
+        "keyboard barcode enters the POS cart",
+    )
     ui.click("Cash", contains=False)
     ui.fill("#pos-cash-received", "1200.00")
     ui.text("19.25", "main")
@@ -179,19 +237,24 @@ def real_workflow(ui, directory):
     ui.text("1,180.75", "main")
     ui.text("6,080.50", "main")
     ui.text("predate journal tracking", "main")
-    ui.browser.command("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(directory))
+    ui.browser.command("Page.setDownloadBehavior", behavior="allow", downloadPath=str(directory))
     ui.click("CSV")
     ui.click("PDF")
     csv_path = directory / "financial-report.csv"
     pdf_path = directory / "financial-report.pdf"
-    wait_until(lambda: csv_path.is_file() and pdf_path.is_file(), "financial CSV and PDF downloads", timeout=25)
+    try:
+        wait_until(lambda: csv_path.is_file() and pdf_path.is_file(), "financial CSV and PDF downloads", timeout=25)
+    except AssertionError as err:
+        files = [p.name for p in directory.iterdir()]
+        main_txt = ui.browser.eval("document.querySelector('main')?.innerText.slice(0, 400)")
+        raise AssertionError(f"{err} files={files!r} main={main_txt!r}") from err
     assert "Historical invoices excluded" in csv_path.read_text(encoding="utf-8-sig")
     assert pdf_path.read_bytes().startswith(b"%PDF")
 
     for route in ("/", "/inventory", "/transactions", "/returns", "/orders", "/business-insights", "/udhaar", "/backups"):
         ui.route(route)
     ui.click("Create Backup Now")
-    ui.text("Backup created")
+    ui.text("Backup snapshot created")
     ui.route("/cash-register")
     ui.fill('input[name="amount"]', "6030.50")
     ui.click("Close register")
@@ -225,8 +288,17 @@ def run(unpacked, root):
         print("Single instance, Demo isolation, and employee authorization passed.", flush=True)
 
     with packaged_electron(executable, data, profile) as browser:
-        launch_login(browser, EMAIL, PASSWORD)
-        assert StoreUi(browser).api("/api/products/barcode/" + barcode)["stockQuantity"] == 9
+        relaunch = StoreUi(browser)
+        state = relaunch.until(
+            "document.querySelector('input[type=password]') ? 'login' "
+            ": (document.querySelector('a[href=\"/products\"]') ? 'ready' : false)",
+            "relaunch workspace or login",
+        )
+        if state == "login":
+            launch_login(browser, EMAIL, PASSWORD)
+        else:
+            wait_until(lambda: browser.api("/api/auth/me")["status"] == 200, "persisted session sign-in")
+        assert relaunch.api("/api/products/barcode/" + barcode)["stockQuantity"] == 9
     ledger = data / "data" / "smartretail.db"
     preserved = ledger.with_name("acceptance-preserved.db")
     ledger.rename(preserved)
@@ -244,7 +316,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--unpacked", type=Path, required=True)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="smartretail-day7-renderer-") as root:
+    with tempfile.TemporaryDirectory(prefix="smartretail-day7-renderer-", ignore_cleanup_errors=True) as root:
         run(args.unpacked.resolve(strict=True), Path(root))
 
 
